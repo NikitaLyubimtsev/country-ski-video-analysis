@@ -41,7 +41,7 @@ class LivePoseTracker(
                     .build()
             )
             .setRunningMode(RunningMode.IMAGE)
-            .setNumPoses(1)
+            .setNumPoses(3)
             .setMinPoseDetectionConfidence(0.35f)
             .setMinPosePresenceConfidence(0.35f)
             .setMinTrackingConfidence(0.35f)
@@ -50,6 +50,7 @@ class LivePoseTracker(
     )
 
     private var previous: List<Landmark>? = null
+    private var previousBox: BBox? = null
 
     /** Возвращает сглаженную позу или null, если человека нет в кадре. */
     fun process(proxy: ImageProxy): LivePose? {
@@ -63,24 +64,61 @@ class LivePoseTracker(
             } finally {
                 mpImage.close()
             }
-            val pose = result.landmarks().firstOrNull() ?: run {
+            val candidates = result.landmarks().mapNotNull { pose -> toCandidate(pose) }
+            val chosen = choose(candidates) ?: run {
                 previous = null
+                previousBox = null
                 return null
             }
-            val landmarks = pose.map { lm ->
-                Landmark(
-                    x = lm.x(),
-                    y = lm.y(),
-                    z = lm.z(),
-                    visibility = lm.visibility().orElse(1f),
-                )
-            }
-            val smoothed = smooth(landmarks)
+            previousBox = chosen.bbox
+            val smoothed = smooth(chosen.landmarks)
             previous = smoothed
             return LivePose(smoothed, bitmap.width, bitmap.height)
         } finally {
             bitmap.recycle()
         }
+    }
+
+    /**
+     * Если в кадре несколько людей, выбираем того, кто ближе всего к предыдущему
+     * положению; при первом кадре — самого крупного.
+     */
+    private fun choose(candidates: List<PoseCandidate>): PoseCandidate? {
+        if (candidates.isEmpty()) return null
+        val previous = previousBox
+        if (previous == null) {
+            return candidates.maxByOrNull { it.bbox.area * it.visibility }
+        }
+        return candidates.maxByOrNull { candidate ->
+            val iou = previous.iou(candidate.bbox)
+            val distance = previous.centerDistance(candidate.bbox)
+            iou * 2f + (1f - distance.coerceIn(0f, 1f)) + 0.5f * candidate.visibility
+        }
+    }
+
+    private fun toCandidate(pose: List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>): PoseCandidate? {
+        val landmarks = pose.map { lm ->
+            Landmark(
+                x = lm.x(),
+                y = lm.y(),
+                z = lm.z(),
+                visibility = lm.visibility().orElse(1f),
+            )
+        }
+        val visible = landmarks.filter { it.visibility >= 0.3f }
+        if (visible.size < 8) return null
+        val bbox = BBox(
+            left = (visible.minOf { it.x } - 0.005f).coerceIn(0f, 1f),
+            top = (visible.minOf { it.y } - 0.005f).coerceIn(0f, 1f),
+            right = (visible.maxOf { it.x } + 0.005f).coerceIn(0f, 1f),
+            bottom = (visible.maxOf { it.y } + 0.005f).coerceIn(0f, 1f),
+        )
+        val keyIndices = listOf(11, 12, 23, 24, 25, 26, 27, 28)
+        val visibility = keyIndices
+            .mapNotNull { landmarks.getOrNull(it)?.visibility }
+            .average()
+            .toFloat()
+        return PoseCandidate(landmarks, bbox, visibility)
     }
 
     private fun smooth(current: List<Landmark>): List<Landmark> {
@@ -114,6 +152,7 @@ class LivePoseTracker(
     override fun close() {
         landmarker.close()
         previous = null
+        previousBox = null
     }
 
     companion object {

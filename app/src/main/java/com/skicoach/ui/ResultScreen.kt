@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -67,6 +68,8 @@ import com.skicoach.data.Finding
 import com.skicoach.data.Session
 import com.skicoach.data.Severity
 import com.skicoach.ui.components.BiomechCard
+import com.skicoach.ui.components.BodyAnalysisCard
+import com.skicoach.ui.components.MetricChartCard
 import com.skicoach.ui.components.MetricTile
 import com.skicoach.ui.components.ReferenceCard
 import com.skicoach.ui.components.ScoreRing
@@ -200,6 +203,22 @@ fun ResultScreen(
                                 ),
                             )
                         }
+                        current.tracking?.let { tracking ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Rounded.Groups,
+                                    contentDescription = null,
+                                    tint = if (tracking.coverage < 0.5f) Color(0xFFFFB35C) else Color(0xFF93A1B0),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = tracking.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (tracking.coverage < 0.5f) Color(0xFFFFB35C) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     } else {
                         NoVideoPlaceholder(current)
                     }
@@ -270,6 +289,11 @@ fun ResultScreen(
 
             current.biomech?.let { biomech ->
                 item { BiomechCard(biomech) }
+            }
+
+            if (current.pose.isNotEmpty()) {
+                item { BodyAnalysisCard(current) }
+                item { MetricChartCard(current) }
             }
 
             if (current.metrics.isNotEmpty()) {

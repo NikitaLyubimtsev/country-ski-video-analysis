@@ -47,6 +47,7 @@ object DemoSession {
             note = "Демонстрационный разбор без видео: так выглядит результат, " +
                 "когда человек найден и метрики посчитаны.",
             biomech = biomech,
+            pushEvents = computed.pushTimes,
         )
     }
 }

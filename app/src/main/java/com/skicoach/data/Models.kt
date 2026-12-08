@@ -158,6 +158,17 @@ data class BiomechProfile(
 )
 
 @Serializable
+data class TrackingInfo(
+    /** Сколько человек максимум попадало в кадр. */
+    val peopleMax: Int,
+    /** Сколько устойчивых траекторий нашлось. */
+    val tracks: Int,
+    /** Доля кадров, где выбранный спортсмен был виден. */
+    val coverage: Float,
+    val message: String,
+)
+
+@Serializable
 data class Session(
     val id: String,
     val createdAt: Long,
@@ -179,6 +190,10 @@ data class Session(
     val note: String = "",
     /** Биомеханическая оценка; null у старых сессий. */
     val biomech: BiomechProfile? = null,
+    /** Как выбирался спортсмен на видео. */
+    val tracking: TrackingInfo? = null,
+    /** Моменты толчков ногами — для графиков и маркеров. */
+    val pushEvents: List<Long> = emptyList(),
 )
 
 @Serializable

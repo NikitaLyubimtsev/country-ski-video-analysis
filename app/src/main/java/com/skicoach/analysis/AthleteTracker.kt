@@ -1,0 +1,198 @@
+package com.skicoach.analysis
+
+import com.skicoach.data.Landmark
+import com.skicoach.data.PoseFrame
+import com.skicoach.data.TrackingInfo
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+data class BBox(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+    val height: Float get() = (bottom - top).coerceAtLeast(0f)
+    val area: Float get() = width * height
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+
+    fun iou(other: BBox): Float {
+        val interLeft = max(left, other.left)
+        val interTop = max(top, other.top)
+        val interRight = min(right, other.right)
+        val interBottom = min(bottom, other.bottom)
+        val interWidth = (interRight - interLeft).coerceAtLeast(0f)
+        val interHeight = (interBottom - interTop).coerceAtLeast(0f)
+        val intersection = interWidth * interHeight
+        val union = area + other.area - intersection
+        return if (union > 0f) intersection / union else 0f
+    }
+
+    fun centerDistance(other: BBox): Float {
+        val dx = centerX - other.centerX
+        val dy = centerY - other.centerY
+        return sqrt(dx * dx + dy * dy)
+    }
+
+    fun sizeRatio(other: BBox): Float {
+        val a = max(area, 0.000001f)
+        val b = max(other.area, 0.000001f)
+        return min(a, b) / max(a, b)
+    }
+}
+
+data class PoseCandidate(
+    val landmarks: List<Landmark>,
+    val bbox: BBox,
+    val visibility: Float,
+)
+
+data class CandidateFrame(
+    val tMs: Long,
+    val candidates: List<PoseCandidate>,
+)
+
+data class TrackingResult(
+    val frames: List<PoseFrame>,
+    val info: TrackingInfo,
+)
+
+/**
+ * Выбирает одного спортсмена из нескольких людей в кадре.
+ *
+ * Работает офлайн по всем кадрам: строит траектории (IoU + смещение центра +
+ * похожесть размера), затем берёт самую длинную и крупную траекторию.
+ * Это устойчивее, чем «первая поза» или выбор по одному кадру: на массовых
+ * стартах MediaPipe может менять порядок людей от кадра к кадру.
+ */
+class AthleteTracker(
+    private val maxGapFrames: Int = 8,
+    private val minArea: Float = 0.004f,
+    private val minVisibility: Float = 0.25f,
+    private val iouThreshold: Float = 0.10f,
+    private val distanceThreshold: Float = 0.18f,
+) {
+
+    private data class Track(
+        val id: Int,
+        val firstIndex: Int,
+        var lastIndex: Int,
+        var lastBox: BBox,
+        var count: Int = 0,
+        var areaSum: Float = 0f,
+        var visibilitySum: Float = 0f,
+        val points: MutableMap<Int, List<Landmark>> = mutableMapOf(),
+    )
+
+    fun track(frames: List<CandidateFrame>): TrackingResult {
+        val tracks = ArrayList<Track>()
+        var nextId = 0
+        var peopleMax = 0
+
+        frames.forEachIndexed { index, frame ->
+            val candidates = frame.candidates.filter {
+                it.bbox.area >= minArea && it.visibility >= minVisibility
+            }
+            peopleMax = max(peopleMax, candidates.size)
+
+            val pairs = ArrayList<Triple<Track, Int, Float>>()
+            tracks.forEach { track ->
+                if (index - track.lastIndex <= maxGapFrames) {
+                    candidates.forEachIndexed { candidateIndex, candidate ->
+                        val iou = track.lastBox.iou(candidate.bbox)
+                        val distance = track.lastBox.centerDistance(candidate.bbox)
+                        val sizeRatio = track.lastBox.sizeRatio(candidate.bbox)
+                        val closeEnough = iou >= iouThreshold ||
+                            (distance <= distanceThreshold && sizeRatio >= 0.35f)
+                        if (closeEnough) {
+                            val score = iou * 3f +
+                                (1f - distance.coerceIn(0f, 1f)) +
+                                (1f - abs(1f - sizeRatio)).coerceIn(0f, 1f) * 0.5f
+                            pairs += Triple(track, candidateIndex, score)
+                        }
+                    }
+                }
+            }
+            pairs.sortByDescending { it.third }
+
+            val usedCandidates = HashSet<Int>()
+            val updatedTracks = HashSet<Int>()
+            pairs.forEach { (track, candidateIndex, _) ->
+                if (track.id in updatedTracks || candidateIndex in usedCandidates) return@forEach
+                val candidate = candidates[candidateIndex]
+                track.lastIndex = index
+                track.lastBox = candidate.bbox
+                track.count++
+                track.areaSum += candidate.bbox.area
+                track.visibilitySum += candidate.visibility
+                track.points[index] = candidate.landmarks
+                usedCandidates += candidateIndex
+                updatedTracks += track.id
+            }
+
+            candidates.forEachIndexed { candidateIndex, candidate ->
+                if (candidateIndex in usedCandidates) return@forEachIndexed
+                tracks += Track(
+                    id = nextId++,
+                    firstIndex = index,
+                    lastIndex = index,
+                    lastBox = candidate.bbox,
+                    count = 1,
+                    areaSum = candidate.bbox.area,
+                    visibilitySum = candidate.visibility,
+                    points = mutableMapOf(index to candidate.landmarks),
+                )
+            }
+        }
+
+        if (tracks.isEmpty()) {
+            return TrackingResult(
+                frames = frames.map { PoseFrame(it.tMs, emptyList()) },
+                info = TrackingInfo(
+                    peopleMax = peopleMax,
+                    tracks = 0,
+                    coverage = 0f,
+                    message = "Спортсмен не найден в кадре.",
+                ),
+            )
+        }
+
+        val best = tracks.maxByOrNull { score(it, frames.size) }!!
+        val coverage = best.count.toFloat() / frames.size.coerceAtLeast(1)
+        val filled = frames.mapIndexed { index, frame ->
+            PoseFrame(frame.tMs, best.points[index] ?: emptyList())
+        }
+        val stableTracks = tracks.count { it.count >= 3 }
+
+        val message = when {
+            peopleMax <= 1 -> "В кадре один человек — захват стабилен."
+            coverage >= 0.8f -> "В кадре до $peopleMax человек. Выбран самый крупный и стабильный спортсмен."
+            coverage >= 0.5f -> "В кадре до $peopleMax человек. Спортсмен выбран, но иногда теряется из виду."
+            else -> "В кадре до $peopleMax человек. Выбранный спортсмен виден меньше половины кадров — переснимите ближе и по центру."
+        }
+
+        return TrackingResult(
+            frames = filled,
+            info = TrackingInfo(
+                peopleMax = peopleMax,
+                tracks = stableTracks,
+                coverage = coverage,
+                message = message,
+            ),
+        )
+    }
+
+    private fun score(track: Track, totalFrames: Int): Float {
+        val coverage = track.count.toFloat() / totalFrames.coerceAtLeast(1)
+        val averageArea = track.areaSum / track.count.coerceAtLeast(1)
+        val averageVisibility = track.visibilitySum / track.count.coerceAtLeast(1)
+        // Крупный план важнее «случайного прохожего», который виден все кадры,
+        // но занимает пару процентов площади: на соревнованиях цель — главный объект.
+        val areaFactor = (averageArea / 0.3f).coerceIn(0f, 1f)
+        return coverage * (0.35f + 0.5f * areaFactor + 0.15f * averageVisibility)
+    }
+}

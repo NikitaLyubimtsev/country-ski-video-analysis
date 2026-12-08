@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
@@ -13,6 +14,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker.PoseLandmarkerOptions
 import com.skicoach.data.Landmark
 import com.skicoach.data.PoseFrame
+import com.skicoach.data.TrackingInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -29,6 +31,7 @@ data class PoseExtraction(
     val durationMs: Long,
     val fps: Float,
     val analyzedMs: Long,
+    val tracking: TrackingInfo,
 )
 
 /**
@@ -79,37 +82,38 @@ class PoseExtractor(
 
             landmarker = createLandmarker()
 
-            val frames = ArrayList<PoseFrame>(frameCount)
-            var withPose = 0
+            val candidateFrames = ArrayList<CandidateFrame>(frameCount)
             for (index in 0 until frameCount) {
                 coroutineContext.ensureActive()
                 val tMs = index * frameIntervalMs
                 val bitmap = decodeFrame(retriever, tMs * 1000L, rawWidth, rawHeight, rotation)
-                if (bitmap == null) {
-                    frames += PoseFrame(tMs, emptyList())
+                val candidates = if (bitmap == null) {
+                    emptyList()
                 } else {
-                    val landmarks = detect(landmarker, bitmap)
+                    val detected = detect(landmarker, bitmap)
                     bitmap.recycle()
-                    if (landmarks != null) withPose++
-                    frames += PoseFrame(tMs, landmarks ?: emptyList())
+                    detected
                 }
+                candidateFrames += CandidateFrame(tMs, candidates)
                 onProgress((index + 1).toFloat() / frameCount)
             }
 
-            if (withPose < max(2, (frameCount * 0.2f).toInt())) {
+            val tracked = AthleteTracker().track(candidateFrames)
+            if (tracked.info.coverage < 0.2f) {
                 throw NoPoseDetectedException(
-                    "На видео не удалось уверенно найти человека. Снимите лыжника целиком, " +
-                        "сбоку, чтобы он занимал большую часть кадра."
+                    "На видео не удалось уверенно найти одного спортсмена. Снимите лыжника " +
+                        "целиком, сбоку, чтобы он занимал большую часть кадра."
                 )
             }
 
             PoseExtraction(
-                frames = frames,
+                frames = tracked.frames,
                 width = displayWidth,
                 height = displayHeight,
                 durationMs = durationMs,
                 fps = safeFps,
                 analyzedMs = analyzedMs,
+                tracking = tracked.info,
             )
         } finally {
             landmarker?.close()
@@ -126,7 +130,7 @@ class PoseExtractor(
         val options = PoseLandmarkerOptions.builder()
             .setBaseOptions(baseOptions)
             .setRunningMode(RunningMode.IMAGE)
-            .setNumPoses(1)
+            .setNumPoses(3)
             .setMinPoseDetectionConfidence(0.4f)
             .setMinPosePresenceConfidence(0.4f)
             .setMinTrackingConfidence(0.4f)
@@ -136,11 +140,22 @@ class PoseExtractor(
         return PoseLandmarker.createFromOptions(context, options)
     }
 
-    private fun detect(landmarker: PoseLandmarker, bitmap: Bitmap): List<Landmark>? {
+    private fun detect(landmarker: PoseLandmarker, bitmap: Bitmap): List<PoseCandidate> {
         val mpImage = BitmapImageBuilder(bitmap).build()
-        val result = landmarker.detect(mpImage)
-        val pose = result.landmarks().firstOrNull() ?: return null
-        return pose.map { lm ->
+        val result = try {
+            landmarker.detect(mpImage)
+        } finally {
+            mpImage.close()
+        }
+        return result.landmarks().mapNotNull { pose -> toCandidate(pose) }
+    }
+
+    /**
+     * До трёх человек на кадр: трекер потом выберет одного по непрерывности.
+     * Слишком маленькие/неуверенные детекции отбрасываем, чтобы фон не плодил траектории.
+     */
+    private fun toCandidate(pose: List<NormalizedLandmark>): PoseCandidate? {
+        val landmarks = pose.map { lm ->
             Landmark(
                 x = lm.x(),
                 y = lm.y(),
@@ -148,6 +163,24 @@ class PoseExtractor(
                 visibility = lm.visibility().orElse(1f),
             )
         }
+        val visible = landmarks.filter { it.visibility >= 0.3f }
+        if (visible.size < 8) return null
+        val left = visible.minOf { it.x }
+        val right = visible.maxOf { it.x }
+        val top = visible.minOf { it.y }
+        val bottom = visible.maxOf { it.y }
+        val bbox = BBox(
+            left = (left - 0.005f).coerceIn(0f, 1f),
+            top = (top - 0.005f).coerceIn(0f, 1f),
+            right = (right + 0.005f).coerceIn(0f, 1f),
+            bottom = (bottom + 0.005f).coerceIn(0f, 1f),
+        )
+        val keyIndices = listOf(11, 12, 23, 24, 25, 26, 27, 28)
+        val visibility = keyIndices
+            .mapNotNull { landmarks.getOrNull(it)?.visibility }
+            .average()
+            .toFloat()
+        return PoseCandidate(landmarks, bbox, visibility)
     }
 
     private fun decodeFrame(

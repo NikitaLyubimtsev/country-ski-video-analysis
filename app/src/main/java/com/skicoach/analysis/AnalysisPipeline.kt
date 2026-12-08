@@ -121,6 +121,8 @@ class AnalysisPipeline(
             fps = extraction.fps,
             note = note,
             biomech = biomech,
+            tracking = extraction.tracking,
+            pushEvents = phases.legEvents.map { it.tMs },
         )
         sessionStore.save(session)
         onProgress(Progress(Stage.DONE, 1f))

@@ -47,6 +47,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -115,6 +116,10 @@ fun CameraScreen(
     if (granted) {
         CameraContent(technique = technique, onBack = onBack, onRecorded = onRecorded)
     } else {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -150,6 +155,7 @@ fun CameraScreen(
             TextButton(onClick = onBack) {
                 Text("Назад")
             }
+        }
         }
     }
 }

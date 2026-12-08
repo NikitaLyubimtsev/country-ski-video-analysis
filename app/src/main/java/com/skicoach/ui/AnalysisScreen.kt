@@ -104,7 +104,11 @@ fun AnalysisScreen(
                     modifier = Modifier.size(52.dp),
                 )
                 Spacer(Modifier.height(14.dp))
-                Text("Не получилось разобрать", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Не получилось разобрать",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = state.error.orEmpty(),
@@ -149,6 +153,7 @@ fun AnalysisScreen(
                         text = "${(state.progress * 100).toInt()}%",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = technique.short,
@@ -162,6 +167,7 @@ fun AnalysisScreen(
             Text(
                 text = state.stage,
                 style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(6.dp))
             Text(
