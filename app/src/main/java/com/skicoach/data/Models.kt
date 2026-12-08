@@ -46,6 +46,34 @@ enum class Technique(
     ),
 }
 
+/** Формат AI-разбора DeepSeek. */
+@Serializable
+enum class AiMode(
+    val label: String,
+    val short: String,
+    val description: String,
+) {
+    QUICK(
+        label = "Быстрый разбор",
+        short = "Быстро",
+        description = "4 кадра, без reasoning: ошибки, таймкоды и упражнения за 10–30 секунд.",
+    ),
+    DEEP(
+        label = "Глубокая экспертиза",
+        short = "Экспертиза",
+        description = "8 кадров и thinking: разбор по фазам, приоритеты и план.",
+    ),
+}
+
+@Serializable
+data class AiUsage(
+    val mode: AiMode,
+    val promptTokens: Int,
+    val completionTokens: Int,
+    /** Оценка стоимости запроса в долларах по тарифам DeepSeek. */
+    val costUsd: Float,
+)
+
 /** Индексы точек MediaPipe Pose (33 точки). */
 object PoseIndex {
     const val NOSE = 0
@@ -182,7 +210,7 @@ data class Session(
     val findings: List<Finding> = emptyList(),
     val summary: String = "",
     val score: Int = 0,
-    /** local | gemini | demo */
+    /** local | deepseek | demo */
     val source: String = "local",
     /** Частота, с которой извлекались кадры для позы. */
     val fps: Float = 0f,
@@ -194,6 +222,10 @@ data class Session(
     val tracking: TrackingInfo? = null,
     /** Моменты толчков ногами — для графиков и маркеров. */
     val pushEvents: List<Long> = emptyList(),
+    /** Токены и оценка стоимости AI-разбора. */
+    val aiUsage: AiUsage? = null,
+    /** Подробный отчёт DeepSeek в режиме экспертизы. */
+    val aiReport: String? = null,
 )
 
 @Serializable

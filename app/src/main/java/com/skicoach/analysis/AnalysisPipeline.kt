@@ -17,7 +17,7 @@ import kotlin.coroutines.coroutineContext
 class AnalysisPipeline(
     private val context: Context,
     private val sessionStore: SessionStore,
-    private val geminiCoach: GeminiCoach = GeminiCoach(context),
+    private val deepSeekCoach: DeepSeekCoach = DeepSeekCoach(),
 ) {
 
     enum class Stage(val title: String) {
@@ -25,7 +25,7 @@ class AnalysisPipeline(
         POSE("Ищем человека и позу"),
         METRICS("Считаем метрики"),
         COACH("Собираем разбор"),
-        AI("Спрашиваем AI-тренера"),
+        AI("Спрашиваем DeepSeek"),
         SAVING("Сохраняем результат"),
         DONE("Готово"),
     }
@@ -81,24 +81,29 @@ class AnalysisPipeline(
         var score = localResult.score
         var source = "local"
         var note = ""
+        var aiReport: String? = null
+        var aiUsage: com.skicoach.data.AiUsage? = null
 
         val useAi = settings.useAiCoach && settings.apiKey.isNotBlank()
         if (useAi) {
             onProgress(Progress(Stage.AI, 0.90f))
             try {
-                val aiResult = geminiCoach.analyze(
+                val aiResult = deepSeekCoach.analyze(
                     settings = settings,
                     technique = technique,
                     computed = computed,
                     metrics = localResult.metrics,
+                    biomech = biomech,
                     durationMs = extraction.durationMs,
                     videoPath = videoPath,
-                    frames = extraction.frames,
+                    pushTimes = phases.legEvents.map { it.tMs },
                 )
                 findings = aiResult.findings
                 summary = aiResult.summary
                 score = aiResult.score
-                source = "gemini"
+                source = "deepseek"
+                aiReport = aiResult.report
+                aiUsage = aiResult.usage
             } catch (e: Exception) {
                 note = "AI-тренер недоступен: ${e.message ?: "неизвестная ошибка"}. " +
                     "Показан локальный разбор по метрикам."
@@ -125,6 +130,8 @@ class AnalysisPipeline(
             biomech = biomech,
             tracking = extraction.tracking,
             pushEvents = phases.legEvents.map { it.tMs },
+            aiUsage = aiUsage,
+            aiReport = aiReport,
         )
         sessionStore.save(session)
         onProgress(Progress(Stage.DONE, 1f))

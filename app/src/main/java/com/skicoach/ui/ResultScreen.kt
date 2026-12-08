@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,9 +63,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.skicoach.analysis.DeepSeekPricing
 import com.skicoach.analysis.ReferenceProfiles
+import com.skicoach.data.AiMode
+import com.skicoach.data.AiUsage
 import com.skicoach.data.Finding
 import com.skicoach.data.Session
 import com.skicoach.data.Severity
@@ -250,7 +256,7 @@ fun ResultScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(Modifier.height(6.dp))
-                                SourceBadge(current.source)
+                                SourceBadge(current.source, current.aiUsage?.mode)
                             }
                         }
                         Spacer(Modifier.height(14.dp))
@@ -261,6 +267,14 @@ fun ResultScreen(
                         )
                     }
                 }
+            }
+
+            current.aiUsage?.let { usage ->
+                item { AiUsageCard(usage) }
+            }
+
+            current.aiReport?.let { report ->
+                item { AiReportCard(report) }
             }
 
             if (current.note.isNotBlank()) {
@@ -418,9 +432,12 @@ fun ResultScreen(
 }
 
 @Composable
-private fun SourceBadge(source: String) {
+private fun SourceBadge(source: String, mode: AiMode? = null) {
     val (text, color) = when (source) {
-        "gemini" -> "AI-тренер Gemini" to Color(0xFFB7F5FF)
+        "deepseek" -> {
+            val suffix = if (mode == AiMode.DEEP) "экспертиза" else "быстро"
+            "DeepSeek · $suffix" to Color(0xFFB7F5FF)
+        }
         "demo" -> "Демо-разбор" to Color(0xFFD7E3C6)
         else -> "Локальный разбор" to Lime
     }
@@ -568,12 +585,98 @@ private fun FindingCard(finding: Finding, canSeek: Boolean, onSeek: (Long) -> Un
     }
 }
 
+@Composable
+private fun AiUsageCard(usage: AiUsage) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF10241B)),
+        shape = RoundedCornerShape(18.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = Lime,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    "DeepSeek · ${usage.mode.label}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color(0xFFE9EFF6),
+                )
+                Text(
+                    "Токены: ${usage.promptTokens} вход / ${usage.completionTokens} выход · " +
+                        "≈ ${DeepSeekPricing.formatUsd(usage.costUsd)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFB7CFC0),
+                )
+                Text(
+                    "Оценка стоимости по тарифам DeepSeek Flash",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiReportCard(report: String) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = CardBg,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Экспертиза DeepSeek",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "Свернуть" else "Показать", color = Lime)
+                }
+            }
+            if (expanded) {
+                SelectionContainer {
+                    Text(
+                        report,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Text(
+                    report.take(180).trimEnd() + "…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 private fun buildShareText(session: Session): String = buildString {
     appendLine("Лыжный тренер — ${session.technique.label}")
     appendLine("Оценка техники: ${session.score}/100")
     appendLine()
     appendLine(session.summary)
     appendLine()
+    session.aiReport?.let { report ->
+        appendLine("Экспертиза DeepSeek:")
+        appendLine(report)
+        appendLine()
+    }
     session.findings.filter { it.severity != Severity.POSITIVE }.forEach { finding ->
         appendLine("• ${finding.title} (${severityLabel(finding.severity)})")
         appendLine(finding.detail)

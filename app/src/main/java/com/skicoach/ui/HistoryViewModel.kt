@@ -3,6 +3,8 @@ package com.skicoach.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.skicoach.AppContainer
+import com.skicoach.analysis.DeepSeekCoach
+import com.skicoach.data.AiMode
 import com.skicoach.data.ChatSettings
 import com.skicoach.data.SessionMeta
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +39,13 @@ class HistoryViewModel(private val container: AppContainer) : ViewModel() {
     }
 }
 
+sealed interface BalanceUiState {
+    data object Idle : BalanceUiState
+    data object Checking : BalanceUiState
+    data class Ready(val available: Boolean, val text: String) : BalanceUiState
+    data class Failed(val message: String) : BalanceUiState
+}
+
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     val settings: StateFlow<ChatSettings> = container.settingsStore.settings.stateIn(
@@ -45,15 +54,36 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         initialValue = ChatSettings(),
     )
 
+    private val _balance = MutableStateFlow<BalanceUiState>(BalanceUiState.Idle)
+    val balance: StateFlow<BalanceUiState> = _balance.asStateFlow()
+
     fun setApiKey(value: String) = viewModelScope.launch { container.settingsStore.setApiKey(value) }
 
     fun setModel(value: String) = viewModelScope.launch { container.settingsStore.setModel(value) }
+
+    fun setAiMode(value: AiMode) = viewModelScope.launch { container.settingsStore.setAiMode(value) }
 
     fun setUseAi(value: Boolean) = viewModelScope.launch { container.settingsStore.setUseAiCoach(value) }
 
     fun setFps(value: Float) = viewModelScope.launch { container.settingsStore.setFps(value) }
 
     fun setUseGpu(value: Boolean) = viewModelScope.launch { container.settingsStore.setUseGpu(value) }
+
+    fun checkBalance(apiKey: String) {
+        if (apiKey.isBlank()) {
+            _balance.value = BalanceUiState.Failed("Сначала вставьте API-ключ.")
+            return
+        }
+        viewModelScope.launch {
+            _balance.value = BalanceUiState.Checking
+            try {
+                val info = withContext(Dispatchers.IO) { DeepSeekCoach().checkBalance(apiKey) }
+                _balance.value = BalanceUiState.Ready(info.available, info.text)
+            } catch (e: Exception) {
+                _balance.value = BalanceUiState.Failed(e.message ?: "Не удалось проверить ключ.")
+            }
+        }
+    }
 
     fun clearAll(onDone: () -> Unit = {}) {
         viewModelScope.launch {
