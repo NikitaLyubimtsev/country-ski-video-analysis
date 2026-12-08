@@ -12,15 +12,18 @@ data class ParsedAiResponse(
     val report: String?,
 )
 
-/** Разбор JSON-ответа DeepSeek: устойчив к markdown-обёртке и лишнему тексту. */
+/**
+ * Разбор JSON-ответа DeepSeek.
+ *
+ * Модель иногда оборачивает JSON в markdown, добавляет текст до/после или
+ * оставляет висячие запятые/сырые переводы строк. Здесь находим сбалансированный
+ * объект, чиним типичные дефекты и пробуем несколько вариантов.
+ */
 object DeepSeekResponseParser {
 
     fun parse(content: String, durationMs: Long): ParsedAiResponse {
-        val start = content.indexOf('{')
-        val end = content.lastIndexOf('}')
-        if (start < 0 || end <= start) throw DeepSeekException("DeepSeek вернул ответ в неожиданном формате.")
-        val json = runCatching { JSONObject(content.substring(start, end + 1)) }
-            .getOrElse { throw DeepSeekException("Не удалось разобрать JSON от DeepSeek.") }
+        val json = extractJson(content)
+            ?: throw DeepSeekException("Не удалось разобрать JSON от DeepSeek.")
 
         val findingsJson = json.optJSONArray("findings") ?: JSONArray()
         val findings = ArrayList<Finding>()
@@ -58,6 +61,102 @@ object DeepSeekResponseParser {
 
         return ParsedAiResponse(findings, summary, score, report)
     }
+
+    private fun extractJson(content: String): JSONObject? {
+        val cleaned = content
+            .replace("```json", "")
+            .replace("```JSON", "")
+            .replace("```", "")
+            .trim()
+
+        val candidates = ArrayList<String>()
+        var depth = 0
+        var start = -1
+        var inString = false
+        var escaped = false
+        for (index in cleaned.indices) {
+            val char = cleaned[index]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    char == '\\' -> escaped = true
+                    char == '"' -> inString = false
+                }
+            } else {
+                when (char) {
+                    '"' -> inString = true
+                    '{' -> {
+                        if (depth == 0) start = index
+                        depth++
+                    }
+                    '}' -> {
+                        if (depth > 0) {
+                            depth--
+                            if (depth == 0 && start >= 0) {
+                                candidates += cleaned.substring(start, index + 1)
+                                start = -1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            val first = cleaned.indexOf('{')
+            val last = cleaned.lastIndexOf('}')
+            if (first >= 0 && last > first) {
+                candidates += cleaned.substring(first, last + 1)
+            }
+        }
+
+        candidates.forEach { candidate ->
+            tryParse(candidate)?.let { return it }
+            tryParse(sanitizeControlChars(candidate))?.let { return it }
+            tryParse(removeTrailingCommas(candidate))?.let { return it }
+            tryParse(removeTrailingCommas(sanitizeControlChars(candidate)))?.let { return it }
+        }
+        return null
+    }
+
+    private fun tryParse(text: String): JSONObject? =
+        runCatching { JSONObject(text) }.getOrNull()
+
+    /** Экранирует сырые управляющие символы внутри строк. */
+    private fun sanitizeControlChars(text: String): String {
+        val out = StringBuilder(text.length + 16)
+        var inString = false
+        var escaped = false
+        for (char in text) {
+            if (inString) {
+                when {
+                    escaped -> {
+                        out.append(char)
+                        escaped = false
+                    }
+                    char == '\\' -> {
+                        out.append(char)
+                        escaped = true
+                    }
+                    char == '"' -> {
+                        out.append(char)
+                        inString = false
+                    }
+                    char == '\n' -> out.append("\\n")
+                    char == '\r' -> out.append("\\r")
+                    char == '\t' -> out.append("\\t")
+                    char.code < 0x20 -> out.append(String.format("\\u%04x", char.code))
+                    else -> out.append(char)
+                }
+            } else {
+                if (char == '"') inString = true
+                out.append(char)
+            }
+        }
+        return out.toString()
+    }
+
+    private fun removeTrailingCommas(text: String): String =
+        text.replace(Regex(",(\\s*[}\\]])"), "$1")
 
     private fun StringBuilder.appendList(title: String, array: JSONArray?) {
         if (array == null || array.length() == 0) return

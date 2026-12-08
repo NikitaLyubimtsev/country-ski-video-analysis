@@ -72,22 +72,43 @@ class PoseExtractor(
                 ?.toIntOrNull() ?: 0
             if (rawWidth <= 0 || rawHeight <= 0) throw IllegalStateException("Не удалось прочитать размеры видео.")
 
-            val rotated = rotation == 90 || rotation == 270
-            val displayWidth = if (rotated) rawHeight else rawWidth
-            val displayHeight = if (rotated) rawWidth else rawHeight
-
             val analyzedMs = minOf(durationMs, MAX_ANALYSIS_MS)
             val safeFps = fps.coerceIn(2f, 15f)
             val frameCount = (analyzedMs / 1000f * safeFps).roundToInt().coerceAtLeast(2)
             val frameIntervalMs = analyzedMs / frameCount
 
-            landmarker = createLandmarker()
+            val createdLandmarker = createLandmarker()
+            landmarker = createdLandmarker
+            // Метаданные поворота после перекодирования/обрезки могут врать
+            // (например, пиксели уже повёрнуты, а rotation=0). Проверяем несколько
+            // ориентаций на пробных кадрах и выбираем ту, где скелет увереннее и стоит ровно.
+            val effectiveRotation = detectOrientation(
+                retriever = retriever,
+                metadataRotation = rotation,
+                analyzedMs = analyzedMs,
+                rawWidth = rawWidth,
+                rawHeight = rawHeight,
+                landmarker = createdLandmarker,
+            )
+            // Размеры берём с реального повёрнутого кадра: часть устройств
+            // возвращает уже повёрнутый Bitmap, и raw-размеры могут не совпадать.
+            val probe = decodeFrame(
+                retriever,
+                (analyzedMs / 2).coerceAtLeast(0L) * 1000L,
+                rawWidth,
+                rawHeight,
+                effectiveRotation,
+            )
+            val rotated = effectiveRotation == 90 || effectiveRotation == 270
+            val displayWidth = probe?.width ?: if (rotated) rawHeight else rawWidth
+            val displayHeight = probe?.height ?: if (rotated) rawWidth else rawHeight
+            probe?.recycle()
 
             val candidateFrames = ArrayList<CandidateFrame>(frameCount)
             for (index in 0 until frameCount) {
                 coroutineContext.ensureActive()
                 val tMs = index * frameIntervalMs
-                val bitmap = decodeFrame(retriever, tMs * 1000L, rawWidth, rawHeight, rotation)
+                val bitmap = decodeFrame(retriever, tMs * 1000L, rawWidth, rawHeight, effectiveRotation)
                 val candidates = if (bitmap == null) {
                     emptyList()
                 } else {
@@ -125,6 +146,60 @@ class PoseExtractor(
             landmarker?.close()
             runCatching { retriever.release() }
         }
+    }
+
+    private fun detectOrientation(
+        retriever: MediaMetadataRetriever,
+        metadataRotation: Int,
+        analyzedMs: Long,
+        rawWidth: Int,
+        rawHeight: Int,
+        landmarker: PoseLandmarker,
+    ): Int {
+        val candidates = listOf(
+            metadataRotation,
+            (metadataRotation + 90) % 360,
+            (metadataRotation + 180) % 360,
+            (metadataRotation + 270) % 360,
+        ).distinct()
+        val probeTimes = listOf(0.2f, 0.5f, 0.8f)
+            .map { (analyzedMs * it).toLong().coerceAtLeast(0L) }
+
+        var bestRotation = metadataRotation
+        var bestScore = -1f
+        candidates.forEach { candidate ->
+            var score = 0f
+            probeTimes.forEach { tMs ->
+                val bitmap = decodeFrame(retriever, tMs * 1000L, rawWidth, rawHeight, candidate)
+                if (bitmap != null) {
+                    val poses = detect(landmarker, bitmap)
+                    bitmap.recycle()
+                    score += orientationScore(poses)
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestRotation = candidate
+            }
+        }
+        return bestRotation
+    }
+
+    /** Уверенность позы + бонус за вертикальное положение (голова выше таза). */
+    private fun orientationScore(poses: List<PoseCandidate>): Float {
+        val best = poses.maxByOrNull { it.bbox.area * it.visibility } ?: return 0f
+        val keyIndices = listOf(11, 12, 23, 24, 25, 26, 27, 28)
+        val visibility = keyIndices
+            .mapNotNull { best.landmarks.getOrNull(it)?.visibility }
+            .average()
+            .toFloat()
+        val nose = best.landmarks.getOrNull(0)
+        val hipsY = listOfNotNull(
+            best.landmarks.getOrNull(23)?.y,
+            best.landmarks.getOrNull(24)?.y,
+        ).average().toFloat()
+        val upright = if (nose != null && nose.y < hipsY) 0.4f else 0f
+        return visibility + upright + best.bbox.area.coerceAtMost(0.5f)
     }
 
     private fun createLandmarker(): PoseLandmarker {

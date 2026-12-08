@@ -35,6 +35,7 @@ class AthletePicker(context: Context) : AutoCloseable {
     private var retriever: MediaMetadataRetriever? = null
     private var landmarker: PoseLandmarker? = null
     private var rotation = 0
+    private var effectiveRotation = 0
     private var rawWidth = 0
     private var rawHeight = 0
 
@@ -65,11 +66,19 @@ class AthletePicker(context: Context) : AutoCloseable {
             rawWidth = width
             rawHeight = height
             durationMs = duration
-            val rotated = rotation == 90 || rotation == 270
-            displayWidth = if (rotated) height else width
-            displayHeight = if (rotated) width else height
             this.retriever = retriever
-            landmarker = createLandmarker()
+            val created = createLandmarker()
+            landmarker = created
+            effectiveRotation = detectBestRotation(created)
+            val probe = decodeFrame(
+                retriever,
+                (duration / 2L) * 1000L,
+                effectiveRotation,
+            )
+            val rotated = effectiveRotation == 90 || effectiveRotation == 270
+            displayWidth = probe?.width ?: if (rotated) height else width
+            displayHeight = probe?.height ?: if (rotated) width else height
+            probe?.recycle()
             true
         } catch (e: Exception) {
             retriever.release()
@@ -80,19 +89,12 @@ class AthletePicker(context: Context) : AutoCloseable {
     fun grab(tMs: Long): PickerFrame? {
         val retriever = retriever ?: return null
         val landmarker = landmarker ?: return null
-        val bitmap = decodeFrame(retriever, tMs * 1000L) ?: return null
+        val bitmap = decodeFrame(retriever, tMs * 1000L, effectiveRotation) ?: return null
         return try {
             // MPImage при close() освобождает исходный Bitmap, поэтому для UI
             // держим независимую копию.
             val display = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null
-            val mpImage = BitmapImageBuilder(bitmap).build()
-            val result = try {
-                landmarker.detect(mpImage)
-            } finally {
-                mpImage.close()
-            }
-            val candidates = result.landmarks()
-                .mapNotNull { pose -> toCandidate(pose) }
+            val candidates = detectCandidates(landmarker, bitmap)
                 .filter { it.bbox.area >= 0.003f }
                 .sortedBy { it.bbox.left }
                 .take(5)
@@ -113,6 +115,69 @@ class AthletePicker(context: Context) : AutoCloseable {
         landmarker = null
         runCatching { retriever?.release() }
         retriever = null
+    }
+
+    /**
+     * Метаданные поворота после обрезки/перекодирования могут не совпадать
+     * с фактической ориентацией пикселей. Проверяем кандидатов на пробных кадрах.
+     */
+    private fun detectBestRotation(landmarker: PoseLandmarker): Int {
+        val candidates = listOf(
+            rotation,
+            (rotation + 90) % 360,
+            (rotation + 180) % 360,
+            (rotation + 270) % 360,
+        ).distinct()
+        val retriever = retriever ?: return rotation
+        var best = rotation
+        var bestScore = -1f
+        candidates.forEach { candidate ->
+            var score = 0f
+            listOf(0.2f, 0.5f, 0.8f).forEach { fraction ->
+                val bitmap = decodeFrame(
+                    retriever,
+                    (durationMs * fraction).toLong() * 1000L,
+                    candidate,
+                ) ?: return@forEach
+                val poses = detectCandidates(landmarker, bitmap)
+                bitmap.recycle()
+                score += scorePoses(poses)
+            }
+            if (score > bestScore) {
+                bestScore = score
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    private fun detectCandidates(
+        landmarker: PoseLandmarker,
+        bitmap: Bitmap,
+    ): List<PoseCandidate> {
+        val mpImage = BitmapImageBuilder(bitmap).build()
+        val result = try {
+            landmarker.detect(mpImage)
+        } finally {
+            mpImage.close()
+        }
+        return result.landmarks().mapNotNull { pose -> toCandidate(pose) }
+    }
+
+    private fun scorePoses(poses: List<PoseCandidate>): Float {
+        val best = poses.maxByOrNull { it.bbox.area * it.visibility } ?: return 0f
+        val keyIndices = listOf(11, 12, 23, 24, 25, 26, 27, 28)
+        val visibility = keyIndices
+            .mapNotNull { best.landmarks.getOrNull(it)?.visibility }
+            .average()
+            .toFloat()
+        val nose = best.landmarks.getOrNull(0)
+        val hipsY = listOfNotNull(
+            best.landmarks.getOrNull(23)?.y,
+            best.landmarks.getOrNull(24)?.y,
+        ).average().toFloat()
+        val upright = if (nose != null && nose.y < hipsY) 0.4f else 0f
+        return visibility + upright + best.bbox.area.coerceAtMost(0.5f)
     }
 
     private fun createLandmarker(): PoseLandmarker {
@@ -158,7 +223,11 @@ class AthletePicker(context: Context) : AutoCloseable {
         return PoseCandidate(landmarks, bbox, visibility)
     }
 
-    private fun decodeFrame(retriever: MediaMetadataRetriever, timeUs: Long): Bitmap? {
+    private fun decodeFrame(
+        retriever: MediaMetadataRetriever,
+        timeUs: Long,
+        rotationDegrees: Int,
+    ): Bitmap? {
         val maxSide = max(rawWidth, rawHeight).toFloat()
         val scale = (MAX_FRAME_SIDE / maxSide).coerceAtMost(1f)
         val targetWidth = (rawWidth * scale).roundToInt().coerceAtLeast(2)
@@ -174,8 +243,8 @@ class AthletePicker(context: Context) : AutoCloseable {
             retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                 ?.let { Bitmap.createScaledBitmap(it, targetWidth, targetHeight, true) }
         } ?: return null
-        if (rotation == 0) return frame
-        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+        if (rotationDegrees == 0) return frame
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
         return Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
     }
 

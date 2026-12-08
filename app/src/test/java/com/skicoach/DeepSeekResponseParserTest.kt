@@ -44,6 +44,29 @@ class DeepSeekResponseParserTest {
         assertTrue(parsed.report!!.contains("Неделя 1"))
     }
 
+    @Test
+    fun `extracts json surrounded by prose and code fence`() {
+        val content = """
+            Вот разбор:
+            ```json
+            {"summary":"ok","score":81,"findings":[{"title":"x","detail":"y","severity":"MINOR"}]}
+            ```
+            Если что — спрашивай.
+        """.trimIndent()
+        val parsed = DeepSeekResponseParser.parse(content, 10_000)
+        assertEquals(81, parsed.score)
+        assertEquals(1, parsed.findings.size)
+    }
+
+    @Test
+    fun `repairs raw newlines and trailing commas`() {
+        val content = "{\"summary\":\"первая строка\nвторая\",\"score\":80," +
+            "\"findings\":[{\"title\":\"x\",\"detail\":\"y\",\"severity\":\"MINOR\",},],}"
+        val parsed = DeepSeekResponseParser.parse(content, 10_000)
+        assertEquals(80, parsed.score)
+        assertTrue(parsed.summary.contains("первая строка"))
+    }
+
     @Test(expected = DeepSeekException::class)
     fun `throws when no findings`() {
         DeepSeekResponseParser.parse("""{"summary":"ok","score":90,"findings":[]}""", 5_000)

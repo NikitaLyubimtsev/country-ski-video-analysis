@@ -50,6 +50,7 @@ import com.skicoach.data.Technique
 import com.skicoach.ui.theme.Danger
 import com.skicoach.ui.theme.Lime
 import com.skicoach.ui.theme.TextMuted
+import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -80,6 +81,21 @@ fun TrimScreen(
 
     LaunchedEffect(state.outputPath) {
         state.outputPath?.let(onReady)
+    }
+
+    // Превью играет только выбранный фрагмент и зацикливается на нём.
+    LaunchedEffect(exoPlayer, state.startMs, state.endMs) {
+        while (true) {
+            if (exoPlayer.isPlaying) {
+                val position = exoPlayer.currentPosition
+                if (position >= state.endMs) {
+                    exoPlayer.seekTo(state.startMs)
+                } else if (position < state.startMs - 100L) {
+                    exoPlayer.seekTo(state.startMs)
+                }
+            }
+            delay(80)
+        }
     }
 
     Scaffold(
@@ -164,6 +180,11 @@ fun TrimScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        "Превью повторяет только выбранный фрагмент.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted,
+                    )
                 }
 
                 state.error?.let { message ->
@@ -177,7 +198,10 @@ fun TrimScreen(
 
                 Spacer(Modifier.height(10.dp))
                 Button(
-                    onClick = { viewModel.trim() },
+                    onClick = {
+                        exoPlayer.pause()
+                        viewModel.trim()
+                    },
                     enabled = state.durationMs > 0L && !state.trimming,
                     modifier = Modifier
                         .fillMaxWidth()
