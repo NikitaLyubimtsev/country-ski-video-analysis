@@ -7,6 +7,12 @@ import com.skicoach.data.SettingsStore
 
 class AppContainer(application: Application) {
     val appContext: android.content.Context = application.applicationContext
+
+    /** Черновик мультиракурсного разбора (2–3 видео одного спортсмена). */
+    var multiViewDraft: com.skicoach.data.MultiViewDraft? = null
+
+    /** id дочерних разборов последней мультиракурсной сессии. */
+    var lastMultiSessionIds: List<String> = emptyList()
     val sessionStore = SessionStore(application)
     val settingsStore = SettingsStore(application)
     val pipeline = AnalysisPipeline(application, sessionStore)

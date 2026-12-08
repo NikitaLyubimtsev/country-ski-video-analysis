@@ -80,6 +80,7 @@ import java.io.File
 fun HomeScreen(
     onRecord: (Technique, CameraView) -> Unit,
     onImported: (Technique, CameraView, String) -> Unit,
+    onStartMulti: (Technique, List<CameraView>, Boolean) -> Unit,
     onSample: (String) -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenHistory: () -> Unit,
@@ -89,7 +90,7 @@ fun HomeScreen(
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     var technique by rememberSaveable { mutableStateOf(Technique.CLASSIC_DIAGONAL) }
-    var cameraView by rememberSaveable { mutableStateOf(CameraView.SIDE) }
+    var selectedViews by remember { mutableStateOf(listOf(CameraView.SIDE)) }
     var importing by remember { mutableStateOf(false) }
     var sampleLoading by remember { mutableStateOf(false) }
 
@@ -103,7 +104,7 @@ fun HomeScreen(
                 val file = copyToAppStorage(context, uri)
                 importing = false
                 if (file != null) {
-                    onImported(technique, cameraView, file.absolutePath)
+                    onImported(technique, selectedViews.first(), file.absolutePath)
                 } else {
                     Toast.makeText(context, "Не удалось открыть видео", Toast.LENGTH_SHORT).show()
                 }
@@ -185,9 +186,18 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CameraView.entries.forEach { item ->
+                            val selected = item in selectedViews
                             FilterChip(
-                                selected = cameraView == item,
-                                onClick = { cameraView = item },
+                                selected = selected,
+                                onClick = {
+                                    selectedViews = when {
+                                        selected && selectedViews.size > 1 -> selectedViews - item
+                                        selected -> selectedViews
+                                        else -> CameraView.entries.filter {
+                                            it in selectedViews || it == item
+                                        }
+                                    }
+                                },
                                 label = { Text(item.short) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = Lime.copy(alpha = 0.18f),
@@ -198,7 +208,13 @@ fun HomeScreen(
                         }
                     }
                     Text(
-                        text = cameraView.hint,
+                        text = if (selectedViews.size > 1) {
+                            "Выбрано ${selectedViews.size} ракурса: " +
+                                selectedViews.joinToString(", ") { it.short.lowercase() } +
+                                ". Для каждого нужно своё видео."
+                        } else {
+                            selectedViews.first().hint
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -208,7 +224,13 @@ fun HomeScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = { onRecord(technique, cameraView) },
+                        onClick = {
+                            if (selectedViews.size > 1) {
+                                onStartMulti(technique, selectedViews, true)
+                            } else {
+                                onRecord(technique, selectedViews.first())
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(58.dp),
@@ -220,11 +242,20 @@ fun HomeScreen(
                     ) {
                         Icon(Icons.Rounded.Videocam, contentDescription = null)
                         Spacer(Modifier.width(10.dp))
-                        Text("Снять видео", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (selectedViews.size > 1) "Снять ${selectedViews.size} ракурса" else "Снять видео",
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                     OutlinedButton(
                         onClick = {
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            if (selectedViews.size > 1) {
+                                onStartMulti(technique, selectedViews, false)
+                            } else {
+                                picker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -243,7 +274,7 @@ fun HomeScreen(
                         } else {
                             Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
                             Spacer(Modifier.width(10.dp))
-                            Text("Импорт из галереи")
+                            Text(if (selectedViews.size > 1) "Импорт по ракурсам" else "Импорт из галереи")
                         }
                     }
                     TextButton(

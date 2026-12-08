@@ -51,9 +51,10 @@ class LivePoseTracker(
 
     private var previous: List<Landmark>? = null
     private var previousBox: BBox? = null
+    private val lock = Any()
 
     /** Возвращает сглаженную позу или null, если человека нет в кадре. */
-    fun process(proxy: ImageProxy): LivePose? {
+    fun process(proxy: ImageProxy): LivePose? = synchronized(lock) {
         val rotation = proxy.imageInfo.rotationDegrees
         var bitmap = proxy.toUprightBitmap(rotation) ?: return null
         try {
@@ -150,9 +151,11 @@ class LivePoseTracker(
     }
 
     override fun close() {
-        landmarker.close()
-        previous = null
-        previousBox = null
+        synchronized(lock) {
+            landmarker.close()
+            previous = null
+            previousBox = null
+        }
     }
 
     companion object {

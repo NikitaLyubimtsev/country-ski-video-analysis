@@ -84,6 +84,10 @@ class AnalysisPipeline(
         var score = localResult.score
         var source = "local"
         var note = ""
+        if (extraction.tracking.coverage < 0.35f) {
+            note = "Спортсмен виден примерно на ${(extraction.tracking.coverage * 100).toInt()}% кадров — " +
+                "часть метрик может быть неточной. Обрежьте видео до эпизода, где он ближе к камере. "
+        }
         var aiReport: String? = null
         var aiUsage: com.skicoach.data.AiUsage? = null
 

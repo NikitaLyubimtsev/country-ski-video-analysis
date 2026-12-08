@@ -59,7 +59,8 @@ class AthleteTrackerTest {
         val result = AthleteTracker().track(frames)
 
         assertEquals(0.8f, result.info.coverage, 0.05f)
-        assertTrue(result.frames[4].landmarks.isEmpty())
+        assertTrue(result.frames[4].landmarks.isNotEmpty())
+        assertTrue(result.frames[4].landmarks.first().visibility < 0.9f)
         assertTrue(result.frames[6].landmarks.isNotEmpty())
     }
 

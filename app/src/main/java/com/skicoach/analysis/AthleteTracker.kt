@@ -171,8 +171,11 @@ class AthleteTracker(
         val seedTrack = if (seed != null) findSeedTrack(tracks, frames, seed) else null
         val best = seedTrack ?: automatic
         val coverage = best.count.toFloat() / frames.size.coerceAtLeast(1)
+        // Короткие пропуски (до 5 кадров) линейно восстанавливаем: это сохраняет
+        // непрерывность метрик, когда лыжник на секунду ушёл за спину/дерево.
+        val points = interpolateShortGaps(best.points, frames.size)
         val filled = frames.mapIndexed { index, frame ->
-            PoseFrame(frame.tMs, best.points[index] ?: emptyList())
+            PoseFrame(frame.tMs, points[index] ?: emptyList())
         }
         val stableTracks = tracks.count { it.count >= 3 }
         val manualPrefix = if (seedTrack != null) "Спортсмен выбран вручную. " else ""
@@ -232,6 +235,37 @@ class AthleteTracker(
             right = visible.maxOf { it.x },
             bottom = visible.maxOf { it.y },
         )
+    }
+
+    private fun interpolateShortGaps(
+        points: Map<Int, List<Landmark>>,
+        totalFrames: Int,
+    ): Map<Int, List<Landmark>> {
+        if (points.size < 2) return points
+        val result = HashMap(points)
+        val known = points.keys.sorted()
+        for (index in 0 until known.size - 1) {
+            val from = known[index]
+            val to = known[index + 1]
+            val gap = to - from - 1
+            if (gap !in 1..5) continue
+            val start = points[from] ?: continue
+            val end = points[to] ?: continue
+            if (start.size != end.size) continue
+            for (frame in from + 1 until to) {
+                val fraction = (frame - from).toFloat() / (to - from)
+                result[frame] = start.mapIndexed { landmarkIndex, landmark ->
+                    val target = end[landmarkIndex]
+                    Landmark(
+                        x = landmark.x + (target.x - landmark.x) * fraction,
+                        y = landmark.y + (target.y - landmark.y) * fraction,
+                        z = landmark.z + (target.z - landmark.z) * fraction,
+                        visibility = minOf(landmark.visibility, target.visibility) * 0.8f,
+                    )
+                }
+            }
+        }
+        return result
     }
 
     private fun score(track: Track, totalFrames: Int): Float {

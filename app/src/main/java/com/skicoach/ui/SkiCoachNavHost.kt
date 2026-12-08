@@ -2,6 +2,7 @@ package com.skicoach.ui
 
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -9,7 +10,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.skicoach.analysis.AthleteSeed
 import com.skicoach.analysis.BBox
+import com.skicoach.SkiCoachApp
 import com.skicoach.data.CameraView
+import com.skicoach.data.MultiViewCapture
 import com.skicoach.data.Technique
 import java.util.Locale
 
@@ -68,17 +71,31 @@ private fun parseTechnique(name: String?): Technique =
 @Composable
 fun SkiCoachNavHost() {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val app = context.applicationContext as SkiCoachApp
+    val container = app.container
 
     NavHost(navController = navController, startDestination = "home") {
         composable("home") {
             HomeScreen(
                 onRecord = { technique, view ->
+                    container.multiViewDraft = null
                     navController.navigate("camera/${technique.name}/${view.name}")
                 },
                 onImported = { technique, view, path ->
+                    container.multiViewDraft = null
                     navController.navigate(trimRoute(technique, view, path))
                 },
+                onStartMulti = { technique, views, startWithCamera ->
+                    container.multiViewDraft = com.skicoach.data.MultiViewDraft(technique, views)
+                    if (startWithCamera) {
+                        navController.navigate("camera/${technique.name}/${views.first().name}")
+                    } else {
+                        navController.navigate("multiview/collect")
+                    }
+                },
                 onSample = { path ->
+                    container.multiViewDraft = null
                     navController.navigate(trimRoute(Technique.SKATE_V2, CameraView.SIDE, path))
                 },
                 onOpenSession = { id -> navController.navigate("result/$id") },
@@ -101,8 +118,11 @@ fun SkiCoachNavHost() {
                 view = view,
                 onBack = { navController.popBackStack() },
                 onRecorded = { path ->
-                    navController.navigate(trimRoute(technique, view, path)) {
-                        popUpTo("home")
+                    val route = trimRoute(technique, view, path)
+                    if (container.multiViewDraft != null) {
+                        navController.navigate(route)
+                    } else {
+                        navController.navigate(route) { popUpTo("home") }
                     }
                 },
             )
@@ -125,8 +145,11 @@ fun SkiCoachNavHost() {
                 view = view,
                 onBack = { navController.popBackStack() },
                 onReady = { trimmedPath ->
-                    navController.navigate(selectRoute(technique, view, trimmedPath)) {
-                        popUpTo("home")
+                    val route = selectRoute(technique, view, trimmedPath)
+                    if (container.multiViewDraft != null) {
+                        navController.navigate(route)
+                    } else {
+                        navController.navigate(route) { popUpTo("home") }
                     }
                 },
             )
@@ -149,13 +172,25 @@ fun SkiCoachNavHost() {
                 view = view,
                 onBack = { navController.popBackStack() },
                 onSelected = { seed ->
-                    navController.navigate(analysisRoute(technique, view, path, seed)) {
-                        popUpTo("home")
+                    val draft = container.multiViewDraft
+                    if (draft != null && view in draft.views) {
+                        draft.put(MultiViewCapture(view, path, seed))
+                        navController.navigate("multiview/collect") { popUpTo("home") }
+                    } else {
+                        navController.navigate(analysisRoute(technique, view, path, seed)) {
+                            popUpTo("home")
+                        }
                     }
                 },
                 onSkip = {
-                    navController.navigate(analysisRoute(technique, view, path, null)) {
-                        popUpTo("home")
+                    val draft = container.multiViewDraft
+                    if (draft != null && view in draft.views) {
+                        draft.put(MultiViewCapture(view, path, null))
+                        navController.navigate("multiview/collect") { popUpTo("home") }
+                    } else {
+                        navController.navigate(analysisRoute(technique, view, path, null)) {
+                            popUpTo("home")
+                        }
                     }
                 },
             )
@@ -190,6 +225,57 @@ fun SkiCoachNavHost() {
                     navController.navigate("result/$id") {
                         popUpTo("home")
                     }
+                },
+            )
+        }
+
+        composable("multiview/collect") {
+            val draft = container.multiViewDraft
+            MultiViewCollectScreen(
+                onBack = { navController.popBackStack() },
+                onRecord = { view ->
+                    val current = container.multiViewDraft ?: return@MultiViewCollectScreen
+                    navController.navigate("camera/${current.technique.name}/${view.name}")
+                },
+                onImported = { view, path ->
+                    val current = container.multiViewDraft ?: return@MultiViewCollectScreen
+                    navController.navigate(trimRoute(current.technique, view, path))
+                },
+                onAnalyze = {
+                    if (container.multiViewDraft != null) {
+                        navController.navigate("multiview/analyze")
+                    }
+                },
+            )
+        }
+
+        composable("multiview/analyze") {
+            val draft = container.multiViewDraft
+            if (draft == null) {
+                navController.popBackStack()
+            } else {
+                MultiAnalysisScreen(
+                    draft = draft,
+                    onBack = { navController.popBackStack() },
+                    onDone = { ids ->
+                        container.lastMultiSessionIds = ids
+                        navController.navigate("multiview/result") {
+                            popUpTo("home")
+                        }
+                    },
+                )
+            }
+        }
+
+        composable("multiview/result") {
+            val ids = container.lastMultiSessionIds
+            MultiResultScreen(
+                ids = ids,
+                onBack = { navController.popBackStack("home", inclusive = false) },
+                onOpenSession = { id -> navController.navigate("result/$id") },
+                onHome = {
+                    container.lastMultiSessionIds = emptyList()
+                    navController.popBackStack("home", inclusive = false)
                 },
             )
         }

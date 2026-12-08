@@ -36,6 +36,7 @@ class AthletePicker(context: Context) : AutoCloseable {
     private var landmarker: PoseLandmarker? = null
     private var rotation = 0
     private var effectiveRotation = 0
+    private val lock = Any()
     private var rawWidth = 0
     private var rawHeight = 0
 
@@ -86,7 +87,7 @@ class AthletePicker(context: Context) : AutoCloseable {
         }
     }
 
-    fun grab(tMs: Long): PickerFrame? {
+    fun grab(tMs: Long): PickerFrame? = synchronized(lock) {
         val retriever = retriever ?: return null
         val landmarker = landmarker ?: return null
         val bitmap = decodeFrame(retriever, tMs * 1000L, effectiveRotation) ?: return null
@@ -111,17 +112,19 @@ class AthletePicker(context: Context) : AutoCloseable {
     }
 
     override fun close() {
-        runCatching { landmarker?.close() }
-        landmarker = null
-        runCatching { retriever?.release() }
-        retriever = null
+        synchronized(lock) {
+            runCatching { landmarker?.close() }
+            landmarker = null
+            runCatching { retriever?.release() }
+            retriever = null
+        }
     }
 
     /**
      * Метаданные поворота после обрезки/перекодирования могут не совпадать
      * с фактической ориентацией пикселей. Проверяем кандидатов на пробных кадрах.
      */
-    private fun detectBestRotation(landmarker: PoseLandmarker): Int {
+    private fun detectBestRotation(landmarker: PoseLandmarker): Int = synchronized(lock) {
         val candidates = listOf(
             rotation,
             (rotation + 90) % 360,
@@ -148,7 +151,7 @@ class AthletePicker(context: Context) : AutoCloseable {
                 best = candidate
             }
         }
-        return best
+        best
     }
 
     private fun detectCandidates(

@@ -121,7 +121,10 @@ class PoseExtractor(
             }
 
             val tracked = AthleteTracker().track(candidateFrames, seed)
-            if (tracked.info.coverage < 0.2f) {
+            // Если спортсмена выбрали вручную, не отбрасываем ролик из-за малого
+            // покрытия: лучше отдать разбор с пометкой о низкой уверенности.
+            val minCoverage = if (seed != null) 0.02f else 0.08f
+            if (tracked.info.coverage < minCoverage) {
                 throw NoPoseDetectedException(
                     if (seed != null) {
                         "Выбранный спортсмен виден меньше 20% кадров. Выберите кадр, где он крупнее, " +
@@ -212,9 +215,9 @@ class PoseExtractor(
             .setBaseOptions(baseOptions)
             .setRunningMode(RunningMode.IMAGE)
             .setNumPoses(3)
-            .setMinPoseDetectionConfidence(0.4f)
-            .setMinPosePresenceConfidence(0.4f)
-            .setMinTrackingConfidence(0.4f)
+            .setMinPoseDetectionConfidence(0.3f)
+            .setMinPosePresenceConfidence(0.3f)
+            .setMinTrackingConfidence(0.3f)
             .setOutputSegmentationMasks(false)
             .build()
 
