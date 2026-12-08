@@ -36,6 +36,7 @@ class AnalysisPipeline(
         videoPath: String,
         technique: Technique,
         settings: ChatSettings,
+        seed: AthleteSeed? = null,
         onProgress: (Progress) -> Unit,
     ): Session {
         onProgress(Progress(Stage.PREPARING, 0.02f))
@@ -43,6 +44,7 @@ class AnalysisPipeline(
         val extraction = PoseExtractor(context, settings.useGpu).extract(
             videoPath = videoPath,
             fps = settings.fps,
+            seed = seed,
             onProgress = { value -> onProgress(Progress(Stage.POSE, 0.05f + value * 0.70f)) },
         )
         coroutineContext.ensureActive()

@@ -3,6 +3,7 @@ package com.skicoach.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.skicoach.AppContainer
+import com.skicoach.analysis.AthleteSeed
 import com.skicoach.analysis.AnalysisPipeline
 import com.skicoach.analysis.NoPoseDetectedException
 import com.skicoach.data.Technique
@@ -26,6 +27,7 @@ class AnalysisViewModel(
     private val container: AppContainer,
     private val videoPath: String,
     private val technique: Technique,
+    private val seed: AthleteSeed? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AnalysisUiState())
@@ -55,6 +57,7 @@ class AnalysisViewModel(
                     videoPath = videoPath,
                     technique = technique,
                     settings = settings,
+                    seed = seed,
                 ) { progress ->
                     _state.update {
                         it.copy(progress = progress.fraction, stage = progress.stage.title)

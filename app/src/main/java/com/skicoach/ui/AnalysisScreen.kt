@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skicoach.analysis.AnalysisPipeline
+import com.skicoach.analysis.AthleteSeed
 import com.skicoach.data.Technique
 import com.skicoach.ui.theme.CardBg
 import com.skicoach.ui.theme.Danger
@@ -51,11 +52,12 @@ import com.skicoach.ui.theme.TextMuted
 fun AnalysisScreen(
     videoPath: String,
     technique: Technique,
+    seed: AthleteSeed? = null,
     onBack: () -> Unit,
     onDone: (String) -> Unit,
 ) {
-    val viewModel = appViewModel(key = "analysis-$videoPath") {
-        AnalysisViewModel(it, videoPath, technique)
+    val viewModel = appViewModel(key = "analysis-$videoPath-${seed?.tMs ?: "auto"}") {
+        AnalysisViewModel(it, videoPath, technique, seed)
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
 

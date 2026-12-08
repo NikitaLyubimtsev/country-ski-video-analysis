@@ -54,6 +54,7 @@ class PoseExtractor(
     suspend fun extract(
         videoPath: String,
         fps: Float,
+        seed: AthleteSeed? = null,
         onProgress: (Float) -> Unit,
     ): PoseExtraction = withContext(Dispatchers.Default) {
         val retriever = MediaMetadataRetriever()
@@ -98,11 +99,16 @@ class PoseExtractor(
                 onProgress((index + 1).toFloat() / frameCount)
             }
 
-            val tracked = AthleteTracker().track(candidateFrames)
+            val tracked = AthleteTracker().track(candidateFrames, seed)
             if (tracked.info.coverage < 0.2f) {
                 throw NoPoseDetectedException(
-                    "На видео не удалось уверенно найти одного спортсмена. Снимите лыжника " +
-                        "целиком, сбоку, чтобы он занимал большую часть кадра."
+                    if (seed != null) {
+                        "Выбранный спортсмен виден меньше 20% кадров. Выберите кадр, где он крупнее, " +
+                            "или снимите ближе и по центру."
+                    } else {
+                        "На видео не удалось уверенно найти одного спортсмена. Снимите лыжника " +
+                            "целиком, сбоку, чтобы он занимал большую часть кадра."
+                    }
                 )
             }
 

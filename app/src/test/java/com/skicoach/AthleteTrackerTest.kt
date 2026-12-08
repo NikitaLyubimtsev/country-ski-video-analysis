@@ -1,5 +1,6 @@
 package com.skicoach
 
+import com.skicoach.analysis.AthleteSeed
 import com.skicoach.analysis.AthleteTracker
 import com.skicoach.analysis.BBox
 import com.skicoach.analysis.CandidateFrame
@@ -60,6 +61,24 @@ class AthleteTrackerTest {
         assertEquals(0.8f, result.info.coverage, 0.05f)
         assertTrue(result.frames[4].landmarks.isEmpty())
         assertTrue(result.frames[6].landmarks.isNotEmpty())
+    }
+
+    @Test
+    fun `manual seed picks the tapped athlete even if another is larger`() {
+        val frames = (0 until 10).map { index ->
+            val big = candidate(0.05f + index * 0.01f, 0.20f, 0.40f, 0.70f)
+            val small = candidate(0.70f, 0.30f, 0.12f, 0.30f)
+            CandidateFrame(
+                tMs = index * 100L,
+                candidates = if (index % 2 == 0) listOf(big, small) else listOf(small, big),
+            )
+        }
+        val seed = AthleteSeed(tMs = 500L, bbox = BBox(0.70f, 0.30f, 0.82f, 0.60f))
+
+        val result = AthleteTracker().track(frames, seed)
+
+        assertTrue(result.frames.first().landmarks.first().x > 0.6f)
+        assertTrue(result.info.message.contains("вручную"))
     }
 
     @Test

@@ -56,6 +56,12 @@ data class CandidateFrame(
     val candidates: List<PoseCandidate>,
 )
 
+/** Ручной выбор спортсмена: момент кадра и рамка выбранного человека. */
+data class AthleteSeed(
+    val tMs: Long,
+    val bbox: BBox,
+)
+
 data class TrackingResult(
     val frames: List<PoseFrame>,
     val info: TrackingInfo,
@@ -88,7 +94,7 @@ class AthleteTracker(
         val points: MutableMap<Int, List<Landmark>> = mutableMapOf(),
     )
 
-    fun track(frames: List<CandidateFrame>): TrackingResult {
+    fun track(frames: List<CandidateFrame>, seed: AthleteSeed? = null): TrackingResult {
         val tracks = ArrayList<Track>()
         var nextId = 0
         var peopleMax = 0
@@ -161,18 +167,25 @@ class AthleteTracker(
             )
         }
 
-        val best = tracks.maxByOrNull { score(it, frames.size) }!!
+        val automatic = tracks.maxByOrNull { score(it, frames.size) }!!
+        val seedTrack = if (seed != null) findSeedTrack(tracks, frames, seed) else null
+        val best = seedTrack ?: automatic
         val coverage = best.count.toFloat() / frames.size.coerceAtLeast(1)
         val filled = frames.mapIndexed { index, frame ->
             PoseFrame(frame.tMs, best.points[index] ?: emptyList())
         }
         val stableTracks = tracks.count { it.count >= 3 }
+        val manualPrefix = if (seedTrack != null) "Спортсмен выбран вручную. " else ""
 
         val message = when {
+            seedTrack != null && coverage < 0.5f ->
+                "Спортсмен выбран вручную, но виден только ${(coverage * 100).toInt()}% кадров — " +
+                    "выберите кадр, где он лучше виден."
+            seedTrack != null -> "Спортсмен выбран вручную; трекинг удерживает его ${(coverage * 100).toInt()}% кадров."
             peopleMax <= 1 -> "В кадре один человек — захват стабилен."
             coverage >= 0.8f -> "В кадре до $peopleMax человек. Выбран самый крупный и стабильный спортсмен."
             coverage >= 0.5f -> "В кадре до $peopleMax человек. Спортсмен выбран, но иногда теряется из виду."
-            else -> "В кадре до $peopleMax человек. Выбранный спортсмен виден меньше половины кадров — переснимите ближе и по центру."
+            else -> manualPrefix + "В кадре до $peopleMax человек. Выбранный спортсмен виден меньше половины кадров — переснимите ближе и по центру."
         }
 
         return TrackingResult(
@@ -183,6 +196,41 @@ class AthleteTracker(
                 coverage = coverage,
                 message = message,
             ),
+        )
+    }
+
+    /**
+     * Ищет траекторию, проходящую через рамку, которую пользователь выбрал тапом.
+     * Сравниваем по IoU и расстоянию центров в кадре выбора.
+     */
+    private fun findSeedTrack(
+        tracks: List<Track>,
+        frames: List<CandidateFrame>,
+        seed: AthleteSeed,
+    ): Track? {
+        val seedIndex = frames.indices.minByOrNull { abs(frames[it].tMs - seed.tMs) } ?: return null
+        val matches = tracks.mapNotNull { track ->
+            val point = track.points[seedIndex]
+                ?: track.points[seedIndex - 1]
+                ?: track.points[seedIndex + 1]
+                ?: return@mapNotNull null
+            val box = bboxOf(point) ?: return@mapNotNull null
+            val iou = seed.bbox.iou(box)
+            val distance = seed.bbox.centerDistance(box)
+            if (iou < 0.05f && distance > 0.2f) return@mapNotNull null
+            track to (iou * 2f + (1f - distance.coerceIn(0f, 1f)))
+        }
+        return matches.maxByOrNull { it.second }?.first
+    }
+
+    private fun bboxOf(landmarks: List<Landmark>): BBox? {
+        val visible = landmarks.filter { it.visibility >= 0.3f }
+        if (visible.size < 6) return null
+        return BBox(
+            left = visible.minOf { it.x },
+            top = visible.minOf { it.y },
+            right = visible.maxOf { it.x },
+            bottom = visible.maxOf { it.y },
         )
     }
 

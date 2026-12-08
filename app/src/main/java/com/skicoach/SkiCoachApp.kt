@@ -6,6 +6,7 @@ import com.skicoach.data.SessionStore
 import com.skicoach.data.SettingsStore
 
 class AppContainer(application: Application) {
+    val appContext: android.content.Context = application.applicationContext
     val sessionStore = SessionStore(application)
     val settingsStore = SettingsStore(application)
     val pipeline = AnalysisPipeline(application, sessionStore)
