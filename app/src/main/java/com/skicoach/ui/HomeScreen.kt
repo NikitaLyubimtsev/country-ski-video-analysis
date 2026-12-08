@@ -62,6 +62,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skicoach.SkiCoachApp
+import com.skicoach.data.CameraView
 import com.skicoach.data.SessionMeta
 import com.skicoach.data.Technique
 import com.skicoach.ui.components.SectionTitle
@@ -77,8 +78,8 @@ import java.io.File
 
 @Composable
 fun HomeScreen(
-    onRecord: (Technique) -> Unit,
-    onImported: (Technique, String) -> Unit,
+    onRecord: (Technique, CameraView) -> Unit,
+    onImported: (Technique, CameraView, String) -> Unit,
     onSample: (String) -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenHistory: () -> Unit,
@@ -88,6 +89,7 @@ fun HomeScreen(
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     var technique by rememberSaveable { mutableStateOf(Technique.CLASSIC_DIAGONAL) }
+    var cameraView by rememberSaveable { mutableStateOf(CameraView.SIDE) }
     var importing by remember { mutableStateOf(false) }
     var sampleLoading by remember { mutableStateOf(false) }
 
@@ -101,7 +103,7 @@ fun HomeScreen(
                 val file = copyToAppStorage(context, uri)
                 importing = false
                 if (file != null) {
-                    onImported(technique, file.absolutePath)
+                    onImported(technique, cameraView, file.absolutePath)
                 } else {
                     Toast.makeText(context, "Не удалось открыть видео", Toast.LENGTH_SHORT).show()
                 }
@@ -176,9 +178,37 @@ fun HomeScreen(
             }
 
             item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Ракурс съёмки", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CameraView.entries.forEach { item ->
+                            FilterChip(
+                                selected = cameraView == item,
+                                onClick = { cameraView = item },
+                                label = { Text(item.short) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Lime.copy(alpha = 0.18f),
+                                    selectedLabelColor = Lime,
+                                    containerColor = CardBg,
+                                ),
+                            )
+                        }
+                    }
+                    Text(
+                        text = cameraView.hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = { onRecord(technique) },
+                        onClick = { onRecord(technique, cameraView) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(58.dp),

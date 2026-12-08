@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skicoach.analysis.PoseSignals
+import com.skicoach.data.CameraView
 import com.skicoach.data.Landmark
 import com.skicoach.data.POSE_CONNECTIONS
 import com.skicoach.data.PoseFrame
@@ -76,6 +77,8 @@ private val TORSO_CONNECTIONS = listOf(11 to 12, 11 to 23, 12 to 24, 23 to 24)
 @Composable
 fun BodyAnalysisCard(session: Session) {
     var group by rememberSaveable(session.id) { mutableStateOf(AnalysisGroup.LEGS) }
+    var is3D by rememberSaveable(session.id) { mutableStateOf(false) }
+    var showIdeal by rememberSaveable(session.id) { mutableStateOf(false) }
     val frame = remember(session.id) { representativeFrame(session) }
     val landmarks = frame?.landmarks ?: canonicalLandmarks()
     val hasPose = frame != null && session.pose.isNotEmpty()
@@ -114,6 +117,43 @@ fun BodyAnalysisCard(session: Session) {
                     )
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = !is3D,
+                    onClick = { is3D = false },
+                    label = { Text("2D") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Lime.copy(alpha = 0.18f),
+                        selectedLabelColor = Lime,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                )
+                FilterChip(
+                    selected = is3D,
+                    onClick = { is3D = true },
+                    label = { Text("3D") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Lime.copy(alpha = 0.18f),
+                        selectedLabelColor = Lime,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                )
+                Spacer(Modifier.weight(1f))
+                FilterChip(
+                    selected = showIdeal,
+                    onClick = { showIdeal = !showIdeal },
+                    label = { Text("Эталон") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Ice.copy(alpha = 0.18f),
+                        selectedLabelColor = Ice,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Canvas(
                 modifier = Modifier
@@ -129,6 +169,9 @@ fun BodyAnalysisCard(session: Session) {
                     metrics = session.metrics.associateBy { it.key },
                     pushEvents = session.pushEvents,
                     durationMs = session.durationMs,
+                    is3D = is3D,
+                    showIdeal = showIdeal,
+                    view = session.view,
                 )
             }
             Text(
@@ -136,6 +179,20 @@ fun BodyAnalysisCard(session: Session) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (showIdeal) {
+                val norms = metricsForGroup(session, group)
+                    .filter { it.ideal != null }
+                    .joinToString(" · ") { "${it.label}: ${it.ideal}" }
+                Text(
+                    if (norms.isNotBlank()) {
+                        "Пунктиром — оптимальная поза. Ориентиры: $norms"
+                    } else {
+                        "Пунктиром — оптимальная поза для выбранного звена."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Ice,
+                )
+            }
             Spacer(Modifier.height(8.dp))
             metricsForGroup(session, group).forEach { metric ->
                 Row(
@@ -173,13 +230,31 @@ private fun DrawScope.drawBodyMap(
     metrics: Map<String, com.skicoach.data.Metric>,
     pushEvents: List<Long>,
     durationMs: Long,
+    is3D: Boolean,
+    showIdeal: Boolean,
+    view: com.skicoach.data.CameraView,
 ) {
-    val visible = landmarks.filter { it.visibility >= 0.3f && it.x in 0f..1f && it.y in 0f..1f }
+    val yaw = if (is3D) Math.toRadians(-28.0).toFloat() else 0f
+    val cosYaw = kotlin.math.cos(yaw)
+    val sinYaw = kotlin.math.sin(yaw)
+
+    fun projected(lm: Landmark): Pair<Float, Float> {
+        if (!is3D) return lm.x to lm.y
+        val dx = lm.x - 0.5f
+        val dz = (lm.z * 0.6f).coerceIn(-0.5f, 0.5f)
+        val rx = dx * cosYaw - dz * sinYaw
+        return (rx + 0.5f) to lm.y
+    }
+
+    val projectedPoints = landmarks.map { projected(it) }
+    val visible = projectedPoints.filterIndexed { index, _ ->
+        landmarks[index].visibility >= 0.3f
+    }
     if (visible.isEmpty()) return
-    val minX = visible.minOf { it.x }
-    val maxX = visible.maxOf { it.x }
-    val minY = visible.minOf { it.y }
-    val maxY = visible.maxOf { it.y }
+    val minX = visible.minOf { it.first }
+    val maxX = visible.maxOf { it.first }
+    val minY = visible.minOf { it.second }
+    val maxY = visible.maxOf { it.second }
     val pad = 18.dp.toPx()
     val scale = min(
         (size.width - pad * 2) / (maxX - minX).coerceAtLeast(0.1f),
@@ -191,7 +266,34 @@ private fun DrawScope.drawBodyMap(
     fun point(index: Int): Offset? {
         val lm = landmarks.getOrNull(index) ?: return null
         if (lm.visibility < 0.3f) return null
-        return Offset(offsetX + lm.x * scale, offsetY + lm.y * scale)
+        val projected = projectedPoints[index]
+        return Offset(offsetX + projected.first * scale, offsetY + projected.second * scale)
+    }
+
+    if (showIdeal) {
+        val ideal = idealLandmarks(view).map { projected(it) }
+        val idealVisible = ideal
+        val idealMinX = idealVisible.minOf { it.first }
+        val idealMaxX = idealVisible.maxOf { it.first }
+        val idealMinY = idealVisible.minOf { it.second }
+        val idealMaxY = idealVisible.maxOf { it.second }
+        val idealScale = min(
+            (size.width - pad * 2) / (idealMaxX - idealMinX).coerceAtLeast(0.1f),
+            (size.height - pad * 2 - 24.dp.toPx()) / (idealMaxY - idealMinY).coerceAtLeast(0.1f),
+        )
+        val idealOffsetX = (size.width - (idealMaxX - idealMinX) * idealScale) / 2f - idealMinX * idealScale
+        val idealOffsetY = (size.height - 24.dp.toPx() - (idealMaxY - idealMinY) * idealScale) / 2f - idealMinY * idealScale
+        val idealPoints = ideal.map { Offset(idealOffsetX + it.first * idealScale, idealOffsetY + it.second * idealScale) }
+        val dash = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 6.dp.toPx()))
+        POSE_CONNECTIONS.forEach { (a, b) ->
+            drawLine(
+                color = Ice.copy(alpha = 0.45f),
+                start = idealPoints[a],
+                end = idealPoints[b],
+                strokeWidth = 2.dp.toPx(),
+                pathEffect = dash,
+            )
+        }
     }
 
     // Базовый скелет — приглушённый.
@@ -367,6 +469,52 @@ private fun metricsForGroup(session: Session, group: AnalysisGroup): List<com.sk
         AnalysisGroup.RHYTHM -> listOf("cadence", "cycle")
     }
     return session.metrics.filter { it.key in keys }
+}
+
+/** Идеальная поза для наложения «Эталон»: сбоку или симметричная спереди/сзади. */
+private fun idealLandmarks(view: CameraView): List<Landmark> {
+    val landmarks = MutableList(33) { Landmark(0.5f, 0.5f, 0f, 0f) }
+    fun set(index: Int, x: Float, y: Float) {
+        landmarks[index] = Landmark(x, y, 0f, 1f)
+    }
+    if (view == CameraView.SIDE) {
+        set(PoseIndex.NOSE, 0.50f, 0.12f)
+        set(PoseIndex.LEFT_SHOULDER, 0.42f, 0.28f)
+        set(PoseIndex.RIGHT_SHOULDER, 0.56f, 0.28f)
+        set(PoseIndex.LEFT_ELBOW, 0.36f, 0.42f)
+        set(PoseIndex.RIGHT_ELBOW, 0.62f, 0.40f)
+        set(PoseIndex.LEFT_WRIST, 0.32f, 0.58f)
+        set(PoseIndex.RIGHT_WRIST, 0.68f, 0.56f)
+        set(PoseIndex.LEFT_HIP, 0.46f, 0.52f)
+        set(PoseIndex.RIGHT_HIP, 0.54f, 0.52f)
+        set(PoseIndex.LEFT_KNEE, 0.45f, 0.72f)
+        set(PoseIndex.RIGHT_KNEE, 0.55f, 0.72f)
+        set(PoseIndex.LEFT_ANKLE, 0.45f, 0.90f)
+        set(PoseIndex.RIGHT_ANKLE, 0.55f, 0.90f)
+        set(PoseIndex.LEFT_HEEL, 0.43f, 0.93f)
+        set(PoseIndex.RIGHT_HEEL, 0.57f, 0.93f)
+        set(PoseIndex.LEFT_FOOT, 0.42f, 0.94f)
+        set(PoseIndex.RIGHT_FOOT, 0.58f, 0.94f)
+    } else {
+        set(PoseIndex.NOSE, 0.50f, 0.10f)
+        set(PoseIndex.LEFT_SHOULDER, 0.38f, 0.26f)
+        set(PoseIndex.RIGHT_SHOULDER, 0.62f, 0.26f)
+        set(PoseIndex.LEFT_ELBOW, 0.32f, 0.40f)
+        set(PoseIndex.RIGHT_ELBOW, 0.68f, 0.40f)
+        set(PoseIndex.LEFT_WRIST, 0.28f, 0.55f)
+        set(PoseIndex.RIGHT_WRIST, 0.72f, 0.55f)
+        set(PoseIndex.LEFT_HIP, 0.44f, 0.52f)
+        set(PoseIndex.RIGHT_HIP, 0.56f, 0.52f)
+        set(PoseIndex.LEFT_KNEE, 0.44f, 0.70f)
+        set(PoseIndex.RIGHT_KNEE, 0.56f, 0.70f)
+        set(PoseIndex.LEFT_ANKLE, 0.44f, 0.90f)
+        set(PoseIndex.RIGHT_ANKLE, 0.56f, 0.90f)
+        set(PoseIndex.LEFT_HEEL, 0.41f, 0.93f)
+        set(PoseIndex.RIGHT_HEEL, 0.59f, 0.93f)
+        set(PoseIndex.LEFT_FOOT, 0.40f, 0.94f)
+        set(PoseIndex.RIGHT_FOOT, 0.60f, 0.94f)
+    }
+    return landmarks
 }
 
 private fun canonicalLandmarks(): List<Landmark> {

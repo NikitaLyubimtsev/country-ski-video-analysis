@@ -438,7 +438,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "Версия 0.4.0 · MVP. Разбор — подсказка для тренировок, " +
+                        "Версия 0.5.0 · MVP. Разбор — подсказка для тренировок, " +
                             "не медицинское заключение.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,

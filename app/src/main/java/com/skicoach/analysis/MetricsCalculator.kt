@@ -1,5 +1,6 @@
 package com.skicoach.analysis
 
+import com.skicoach.data.CameraView
 import com.skicoach.data.Landmark
 import com.skicoach.data.Metric
 import com.skicoach.data.PoseFrame
@@ -35,6 +36,7 @@ class MetricsCalculator {
         val maxLeanMs: Long? = null,
         val kneeExtMs: Long? = null,
         val pushTimes: List<Long> = emptyList(),
+        val frontalOffset: Float? = null,
     )
 
     fun compute(
@@ -104,6 +106,7 @@ class MetricsCalculator {
         } else null
 
         val symmetry = symmetry(kneeExtL, kneeExtR, phases)
+        val frontalOffset = computeFrontalOffset(valid, width, height)
 
         val plantLag = plantLag(phases)
         val poleSync = poleSync(phases)
@@ -130,10 +133,15 @@ class MetricsCalculator {
             maxLeanMs = maxLeanMs,
             kneeExtMs = kneeExtMs,
             pushTimes = phases.legEvents.map { it.tMs },
+            frontalOffset = frontalOffset,
         )
     }
 
-    fun toMetrics(computed: Computed, technique: Technique): List<Metric> {
+    fun toMetrics(
+        computed: Computed,
+        technique: Technique,
+        view: CameraView = CameraView.SIDE,
+    ): List<Metric> {
         val cadenceGood = computed.cadenceCpm?.let { it in technique.cadenceLow..technique.cadenceHigh }
         val metrics = mutableListOf<Metric>()
 
@@ -159,10 +167,16 @@ class MetricsCalculator {
         computed.hipAngle?.let {
             metrics += Metric("hip_angle", "Угол корпус–бедро", it, "°", ideal = "160–175", good = it >= 160f)
         }
-        computed.torsoLean?.let {
-            val idealLow = if (technique == Technique.CLASSIC_DOUBLE_POLE) 20f else 12f
-            val idealHigh = if (technique == Technique.CLASSIC_DOUBLE_POLE) 44f else 34f
-            metrics += Metric("torso", "Наклон корпуса", it, "°", ideal = "${idealLow.toInt()}–${idealHigh.toInt()}", good = it in idealLow..idealHigh)
+        if (view == CameraView.SIDE) {
+            computed.torsoLean?.let {
+                val idealLow = if (technique == Technique.CLASSIC_DOUBLE_POLE) 20f else 12f
+                val idealHigh = if (technique == Technique.CLASSIC_DOUBLE_POLE) 44f else 34f
+                metrics += Metric("torso", "Наклон корпуса", it, "°", ideal = "${idealLow.toInt()}–${idealHigh.toInt()}", good = it in idealLow..idealHigh)
+            }
+        } else {
+            computed.frontalOffset?.let {
+                metrics += Metric("frontal", "Ось корпуса", it, "% плеч", ideal = "≤ 8", good = it <= 8f)
+            }
         }
         computed.symmetry?.let {
             metrics += Metric("symmetry", "Симметрия ног", it, "%", ideal = "≥ 90", good = it >= 90f)
@@ -176,7 +190,9 @@ class MetricsCalculator {
             val high = 22f
             metrics += Metric("vert_osc", "Вертикальные колебания", it, "% роста", ideal = "${low.toInt()}–${high.toInt()}", good = it in low..high)
         }
-        if (technique == Technique.CLASSIC_DIAGONAL || technique == Technique.SKATE_V1) {
+        if (view == CameraView.SIDE &&
+            (technique == Technique.CLASSIC_DIAGONAL || technique == Technique.SKATE_V1)
+        ) {
             computed.plantLagMs?.let {
                 metrics += Metric("plant_lag", "Задержка рук", it, "мс", ideal = "≤ 250", good = kotlin.math.abs(it) <= 250f)
             }
@@ -201,6 +217,29 @@ class MetricsCalculator {
         val ankles = framePoint(landmarks, PoseIndex.LEFT_ANKLE, PoseIndex.RIGHT_ANKLE, width, height)
             ?: return null
         return Geometry.distance(Geometry.point(nose, width, height), ankles)
+    }
+
+    private fun computeFrontalOffset(frames: List<PoseFrame>, width: Int, height: Int): Float? {
+        val offsets = frames.mapNotNull { frame ->
+            val shoulderMid = framePoint(frame.landmarks, PoseIndex.LEFT_SHOULDER, PoseIndex.RIGHT_SHOULDER, width, height)
+                ?: return@mapNotNull null
+            val hipMid = framePoint(frame.landmarks, PoseIndex.LEFT_HIP, PoseIndex.RIGHT_HIP, width, height)
+                ?: return@mapNotNull null
+            val widthShoulders = shoulderWidth(frame.landmarks, width, height) ?: return@mapNotNull null
+            abs(shoulderMid.x - hipMid.x) / widthShoulders * 100f
+        }
+        return median(offsets)?.coerceIn(0f, 100f)
+    }
+
+    private fun shoulderWidth(landmarks: List<Landmark>, width: Int, height: Int): Float? {
+        val left = landmarks.getOrNull(PoseIndex.LEFT_SHOULDER)?.takeIf { Geometry.visible(it) }
+            ?: return null
+        val right = landmarks.getOrNull(PoseIndex.RIGHT_SHOULDER)?.takeIf { Geometry.visible(it) }
+            ?: return null
+        return Geometry.distance(
+            Geometry.point(left, width, height),
+            Geometry.point(right, width, height),
+        ).takeIf { it > 1f }
     }
 
     private fun wristTravel(

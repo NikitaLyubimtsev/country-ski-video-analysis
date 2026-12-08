@@ -3,6 +3,7 @@ package com.skicoach.analysis
 import com.skicoach.data.BiomechComponent
 import com.skicoach.data.BiomechMetric
 import com.skicoach.data.BiomechProfile
+import com.skicoach.data.CameraView
 import com.skicoach.data.Landmark
 import com.skicoach.data.PoseFrame
 import com.skicoach.data.PoseIndex
@@ -29,6 +30,7 @@ class BiomechanicsEngine {
         phases: PhaseDetector.PhaseResult,
         computed: MetricsCalculator.Computed,
         durationMs: Long,
+        view: CameraView = CameraView.SIDE,
     ): BiomechProfile {
         val valid = frames.filter { it.landmarks.size >= PoseIndex.COUNT }
         val coverage = if (frames.isEmpty()) 0f else valid.size.toFloat() / frames.size
@@ -45,6 +47,7 @@ class BiomechanicsEngine {
             rhythm = rhythmStats(phases, technique),
             pushMs = pushDurationMs(valid, width, height, phases),
             leanStd = leanStdDeg(valid, width, height),
+            view = view,
         )
     }
 
@@ -52,6 +55,7 @@ class BiomechanicsEngine {
         computed: MetricsCalculator.Computed,
         technique: Technique,
         confidence: Float = 0.35f,
+        view: CameraView = CameraView.SIDE,
     ): BiomechProfile = build(
         technique = technique,
         computed = computed,
@@ -59,6 +63,7 @@ class BiomechanicsEngine {
         rhythm = null,
         pushMs = null,
         leanStd = null,
+        view = view,
     )
 
     private fun build(
@@ -68,6 +73,7 @@ class BiomechanicsEngine {
         rhythm: RhythmStats?,
         pushMs: Float?,
         leanStd: Float?,
+        view: CameraView,
     ): BiomechProfile {
         val doublePole = technique == Technique.CLASSIC_DOUBLE_POLE
         val torsoLow = if (doublePole) 20f else 12f
@@ -115,11 +121,19 @@ class BiomechanicsEngine {
             scoreInside(computed.kneeFlex, 70f, 110f, 25f),
             "Сгибание колена в переносе: нога должна проходить под телом",
         )
-        metric(
-            "torso", "Наклон корпуса", computed.torsoLean, "°", torsoLow, torsoHigh,
-            scoreInside(computed.torsoLean, torsoLow, torsoHigh, 12f),
-            "Наклон от бедра задаёт участие веса тела в толчке",
-        )
+        if (view == CameraView.SIDE) {
+            metric(
+                "torso", "Наклон корпуса", computed.torsoLean, "°", torsoLow, torsoHigh,
+                scoreInside(computed.torsoLean, torsoLow, torsoHigh, 12f),
+                "Наклон от бедра задаёт участие веса тела в толчке",
+            )
+        } else {
+            metric(
+                "frontal", "Ось корпуса", computed.frontalOffset, "% плеч", 0f, 8f,
+                scoreMax(computed.frontalOffset ?: 0f, 8f, 12f),
+                "Смещение плеч относительно таза: ровная ось — меньше потерь баланса",
+            )
+        }
         metric(
             "symmetry", "Симметрия ног", computed.symmetry, "%", 90f, 100f,
             scoreMin(computed.symmetry, 90f, 10f),
@@ -177,10 +191,14 @@ class BiomechanicsEngine {
             scoreInside(computed.armAmplitude, armLow, armHigh, 30f) to 0.3f,
         ) ?: 50f
 
-        val postureScore = weighted(
-            scoreInside(computed.torsoLean, torsoLow, torsoHigh, 12f) to 0.65f,
-            scoreMax(leanStd ?: 0f, 6f, 6f) to 0.35f,
-        ) ?: 50f
+        val postureScore = if (view == CameraView.SIDE) {
+            weighted(
+                scoreInside(computed.torsoLean, torsoLow, torsoHigh, 12f) to 0.65f,
+                scoreMax(leanStd ?: 0f, 6f, 6f) to 0.35f,
+            ) ?: 50f
+        } else {
+            scoreMax(computed.frontalOffset ?: 0f, 8f, 12f) ?: 50f
+        }
 
         val symmetryScore = weighted(
             scoreMin(computed.symmetry, 90f, 10f) to 0.7f,
@@ -253,6 +271,9 @@ class BiomechanicsEngine {
             if (confidence < 0.65f) add("Часть кадров без позы — показатели могут быть смещены.")
             if (doublePole) add("В дабл-полинге основная работа оценивается по корпусу и палкам.")
             if (technique == Technique.CLASSIC_DIAGONAL) add("Для классики критичны полное разгибание ноги и синхронность рук.")
+            if (view != CameraView.SIDE) {
+                add("Ракурс ${view.label.lowercase()}: наклон вперёд не оценивается, основной акцент — симметрия и ось корпуса.")
+            }
         }
 
         return BiomechProfile(

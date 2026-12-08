@@ -6,6 +6,7 @@ import com.skicoach.AppContainer
 import com.skicoach.analysis.AthleteSeed
 import com.skicoach.analysis.AnalysisPipeline
 import com.skicoach.analysis.NoPoseDetectedException
+import com.skicoach.data.CameraView
 import com.skicoach.data.Technique
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,7 @@ class AnalysisViewModel(
     private val container: AppContainer,
     private val videoPath: String,
     private val technique: Technique,
+    private val view: CameraView = CameraView.SIDE,
     private val seed: AthleteSeed? = null,
 ) : ViewModel() {
 
@@ -56,6 +58,7 @@ class AnalysisViewModel(
                 val session = container.pipeline.analyze(
                     videoPath = videoPath,
                     technique = technique,
+                    view = view,
                     settings = settings,
                     seed = seed,
                 ) { progress ->

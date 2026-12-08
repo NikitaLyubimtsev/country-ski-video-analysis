@@ -9,15 +9,24 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.skicoach.analysis.AthleteSeed
 import com.skicoach.analysis.BBox
+import com.skicoach.data.CameraView
 import com.skicoach.data.Technique
 import java.util.Locale
 
-private fun selectRoute(technique: Technique, path: String): String =
-    "select/${technique.name}/${Uri.encode(path)}"
+private fun trimRoute(technique: Technique, view: CameraView, path: String): String =
+    "trim/${technique.name}/${view.name}/${Uri.encode(path)}"
 
-private fun analysisRoute(technique: Technique, path: String, seed: AthleteSeed?): String {
+private fun selectRoute(technique: Technique, view: CameraView, path: String): String =
+    "select/${technique.name}/${view.name}/${Uri.encode(path)}"
+
+private fun analysisRoute(
+    technique: Technique,
+    view: CameraView,
+    path: String,
+    seed: AthleteSeed?,
+): String {
     val seedValue = encodeSeed(seed)
-    return "analysis/${technique.name}/${Uri.encode(path)}?seed=${Uri.encode(seedValue)}"
+    return "analysis/${technique.name}/${Uri.encode(path)}?seed=${Uri.encode(seedValue)}&view=${view.name}"
 }
 
 private fun encodeSeed(seed: AthleteSeed?): String {
@@ -50,6 +59,12 @@ private fun decodeSeed(value: String?): AthleteSeed? {
     }.getOrNull()
 }
 
+private fun parseView(name: String?): CameraView =
+    runCatching { CameraView.valueOf(name.orEmpty()) }.getOrDefault(CameraView.SIDE)
+
+private fun parseTechnique(name: String?): Technique =
+    runCatching { Technique.valueOf(name.orEmpty()) }.getOrDefault(Technique.CLASSIC_DIAGONAL)
+
 @Composable
 fun SkiCoachNavHost() {
     val navController = rememberNavController()
@@ -57,12 +72,14 @@ fun SkiCoachNavHost() {
     NavHost(navController = navController, startDestination = "home") {
         composable("home") {
             HomeScreen(
-                onRecord = { technique -> navController.navigate("camera/${technique.name}") },
-                onImported = { technique, path ->
-                    navController.navigate(selectRoute(technique, path))
+                onRecord = { technique, view ->
+                    navController.navigate("camera/${technique.name}/${view.name}")
+                },
+                onImported = { technique, view, path ->
+                    navController.navigate(trimRoute(technique, view, path))
                 },
                 onSample = { path ->
-                    navController.navigate(selectRoute(Technique.SKATE_V2, path))
+                    navController.navigate(trimRoute(Technique.SKATE_V2, CameraView.SIDE, path))
                 },
                 onOpenSession = { id -> navController.navigate("result/$id") },
                 onOpenHistory = { navController.navigate("history") },
@@ -71,17 +88,20 @@ fun SkiCoachNavHost() {
         }
 
         composable(
-            route = "camera/{technique}",
-            arguments = listOf(navArgument("technique") { type = NavType.StringType }),
+            route = "camera/{technique}/{view}",
+            arguments = listOf(
+                navArgument("technique") { type = NavType.StringType },
+                navArgument("view") { type = NavType.StringType },
+            ),
         ) { entry ->
-            val name = entry.arguments?.getString("technique")
-            val technique = runCatching { Technique.valueOf(name.orEmpty()) }
-                .getOrDefault(Technique.CLASSIC_DIAGONAL)
+            val technique = parseTechnique(entry.arguments?.getString("technique"))
+            val view = parseView(entry.arguments?.getString("view"))
             CameraScreen(
                 technique = technique,
+                view = view,
                 onBack = { navController.popBackStack() },
                 onRecorded = { path ->
-                    navController.navigate(selectRoute(technique, path)) {
+                    navController.navigate(trimRoute(technique, view, path)) {
                         popUpTo("home")
                     }
                 },
@@ -89,27 +109,52 @@ fun SkiCoachNavHost() {
         }
 
         composable(
-            route = "select/{technique}/{path}",
+            route = "trim/{technique}/{view}/{path}",
             arguments = listOf(
                 navArgument("technique") { type = NavType.StringType },
+                navArgument("view") { type = NavType.StringType },
                 navArgument("path") { type = NavType.StringType },
             ),
         ) { entry ->
-            val name = entry.arguments?.getString("technique")
-            val technique = runCatching { Technique.valueOf(name.orEmpty()) }
-                .getOrDefault(Technique.CLASSIC_DIAGONAL)
+            val technique = parseTechnique(entry.arguments?.getString("technique"))
+            val view = parseView(entry.arguments?.getString("view"))
+            val path = Uri.decode(entry.arguments?.getString("path").orEmpty())
+            TrimScreen(
+                videoPath = path,
+                technique = technique,
+                view = view,
+                onBack = { navController.popBackStack() },
+                onReady = { trimmedPath ->
+                    navController.navigate(selectRoute(technique, view, trimmedPath)) {
+                        popUpTo("home")
+                    }
+                },
+            )
+        }
+
+        composable(
+            route = "select/{technique}/{view}/{path}",
+            arguments = listOf(
+                navArgument("technique") { type = NavType.StringType },
+                navArgument("view") { type = NavType.StringType },
+                navArgument("path") { type = NavType.StringType },
+            ),
+        ) { entry ->
+            val technique = parseTechnique(entry.arguments?.getString("technique"))
+            val view = parseView(entry.arguments?.getString("view"))
             val path = Uri.decode(entry.arguments?.getString("path").orEmpty())
             SelectAthleteScreen(
                 videoPath = path,
                 technique = technique,
+                view = view,
                 onBack = { navController.popBackStack() },
                 onSelected = { seed ->
-                    navController.navigate(analysisRoute(technique, path, seed)) {
+                    navController.navigate(analysisRoute(technique, view, path, seed)) {
                         popUpTo("home")
                     }
                 },
                 onSkip = {
-                    navController.navigate(analysisRoute(technique, path, null)) {
+                    navController.navigate(analysisRoute(technique, view, path, null)) {
                         popUpTo("home")
                     }
                 },
@@ -117,7 +162,7 @@ fun SkiCoachNavHost() {
         }
 
         composable(
-            route = "analysis/{technique}/{path}?seed={seed}",
+            route = "analysis/{technique}/{path}?seed={seed}&view={view}",
             arguments = listOf(
                 navArgument("technique") { type = NavType.StringType },
                 navArgument("path") { type = NavType.StringType },
@@ -125,16 +170,20 @@ fun SkiCoachNavHost() {
                     type = NavType.StringType
                     defaultValue = "-"
                 },
+                navArgument("view") {
+                    type = NavType.StringType
+                    defaultValue = CameraView.SIDE.name
+                },
             ),
         ) { entry ->
-            val name = entry.arguments?.getString("technique")
-            val technique = runCatching { Technique.valueOf(name.orEmpty()) }
-                .getOrDefault(Technique.CLASSIC_DIAGONAL)
+            val technique = parseTechnique(entry.arguments?.getString("technique"))
+            val view = parseView(entry.arguments?.getString("view"))
             val path = Uri.decode(entry.arguments?.getString("path").orEmpty())
             val seed = decodeSeed(entry.arguments?.getString("seed"))
             AnalysisScreen(
                 videoPath = path,
                 technique = technique,
+                view = view,
                 seed = seed,
                 onBack = { navController.popBackStack() },
                 onDone = { id ->

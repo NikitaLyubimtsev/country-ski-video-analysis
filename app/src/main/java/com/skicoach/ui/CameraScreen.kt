@@ -78,6 +78,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.skicoach.SkiCoachApp
 import com.skicoach.analysis.LivePose
 import com.skicoach.analysis.LivePoseTracker
+import com.skicoach.data.CameraView
 import com.skicoach.data.Technique
 import com.skicoach.ui.components.LivePoseOverlay
 import com.skicoach.ui.theme.Danger
@@ -95,6 +96,7 @@ private const val MAX_RECORDING_MS = 30_000L
 @Composable
 fun CameraScreen(
     technique: Technique,
+    view: CameraView = CameraView.SIDE,
     onBack: () -> Unit,
     onRecorded: (String) -> Unit,
 ) {
@@ -114,7 +116,7 @@ fun CameraScreen(
     }
 
     if (granted) {
-        CameraContent(technique = technique, onBack = onBack, onRecorded = onRecorded)
+        CameraContent(technique = technique, view = view, onBack = onBack, onRecorded = onRecorded)
     } else {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -163,6 +165,7 @@ fun CameraScreen(
 @Composable
 private fun CameraContent(
     technique: Technique,
+    view: CameraView,
     onBack: () -> Unit,
     onRecorded: (String) -> Unit,
 ) {
@@ -380,7 +383,7 @@ private fun CameraContent(
                         color = Color.White,
                     )
                     Text(
-                        technique.viewHint,
+                        "${view.short} · ${view.hint}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFC7D0DA),
                         maxLines = 1,

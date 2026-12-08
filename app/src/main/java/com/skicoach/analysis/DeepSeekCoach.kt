@@ -8,6 +8,7 @@ import android.util.Base64
 import com.skicoach.data.AiMode
 import com.skicoach.data.AiUsage
 import com.skicoach.data.BiomechProfile
+import com.skicoach.data.CameraView
 import com.skicoach.data.ChatSettings
 import com.skicoach.data.Finding
 import com.skicoach.data.Metric
@@ -57,6 +58,7 @@ class DeepSeekCoach(
     suspend fun analyze(
         settings: ChatSettings,
         technique: Technique,
+        view: CameraView,
         computed: MetricsCalculator.Computed,
         metrics: List<Metric>,
         biomech: BiomechProfile?,
@@ -69,7 +71,7 @@ class DeepSeekCoach(
         val timestamps = pickTimestamps(mode, durationMs, computed, pushTimes)
         val images = extractFrames(videoPath, timestamps)
 
-        val body = buildRequest(settings, mode, technique, computed, metrics, biomech, durationMs, timestamps, images)
+        val body = buildRequest(settings, mode, technique, view, computed, metrics, biomech, durationMs, timestamps, images)
         val responseText = executeWithRetry(body, settings.apiKey)
         val root = runCatching { JSONObject(responseText) }
             .getOrElse { throw DeepSeekException("DeepSeek вернул не-JSON ответ.") }
@@ -138,6 +140,7 @@ class DeepSeekCoach(
         settings: ChatSettings,
         mode: AiMode,
         technique: Technique,
+        view: CameraView,
         computed: MetricsCalculator.Computed,
         metrics: List<Metric>,
         biomech: BiomechProfile?,
@@ -147,7 +150,12 @@ class DeepSeekCoach(
     ): JSONObject {
         val deep = mode == AiMode.DEEP
         val userParts = JSONArray().apply {
-            put(JSONObject().put("type", "text").put("text", buildPrompt(mode, technique, metrics, biomech, durationMs, timestamps)))
+            put(
+                JSONObject().put("type", "text").put(
+                    "text",
+                    buildPrompt(mode, technique, view, metrics, biomech, durationMs, timestamps),
+                )
+            )
             images.forEach { base64 ->
                 put(
                     JSONObject().put(
@@ -189,6 +197,7 @@ class DeepSeekCoach(
     private fun buildPrompt(
         mode: AiMode,
         technique: Technique,
+        view: CameraView,
         metrics: List<Metric>,
         biomech: BiomechProfile?,
         durationMs: Long,
@@ -211,7 +220,11 @@ class DeepSeekCoach(
         val deep = mode == AiMode.DEEP
 
         return buildString {
-            appendLine("Техника: ${technique.label}. Длительность фрагмента: ${durationMs / 1000f} с.")
+            appendLine("Техника: ${technique.label}. Ракурс: ${view.label.lowercase()}. Длительность: ${durationMs / 1000f} с.")
+            if (view != CameraView.SIDE) {
+                appendLine("Важно: при ракурсе ${view.label.lowercase()} не оценивай наклон корпуса вперёд; " +
+                    "основной акцент — симметрия, ось корпуса и работа рук.")
+            }
             appendLine("Режим: ${if (deep) "глубокая экспертиза" else "быстрый разбор"}.")
             appendLine("Кадры приложены в порядке времени: $framesText.")
             appendLine()

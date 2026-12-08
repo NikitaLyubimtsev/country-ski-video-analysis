@@ -1,6 +1,7 @@
 package com.skicoach.analysis
 
 import android.content.Context
+import com.skicoach.data.CameraView
 import com.skicoach.data.ChatSettings
 import com.skicoach.data.Session
 import com.skicoach.data.SessionStore
@@ -35,6 +36,7 @@ class AnalysisPipeline(
     suspend fun analyze(
         videoPath: String,
         technique: Technique,
+        view: CameraView = CameraView.SIDE,
         settings: ChatSettings,
         seed: AthleteSeed? = null,
         onProgress: (Progress) -> Unit,
@@ -65,7 +67,7 @@ class AnalysisPipeline(
         )
 
         onProgress(Progress(Stage.COACH, 0.84f))
-        val localResult = LocalCoach().analyze(technique, computed)
+        val localResult = LocalCoach().analyze(technique, computed, view)
         val biomech = BiomechanicsEngine().fromFrames(
             frames = extraction.frames,
             width = extraction.width,
@@ -74,6 +76,7 @@ class AnalysisPipeline(
             phases = phases,
             computed = computed,
             durationMs = extraction.durationMs,
+            view = view,
         )
 
         var findings = localResult.findings
@@ -91,6 +94,7 @@ class AnalysisPipeline(
                 val aiResult = deepSeekCoach.analyze(
                     settings = settings,
                     technique = technique,
+                    view = view,
                     computed = computed,
                     metrics = localResult.metrics,
                     biomech = biomech,
@@ -115,6 +119,7 @@ class AnalysisPipeline(
             id = UUID.randomUUID().toString(),
             createdAt = System.currentTimeMillis(),
             technique = technique,
+            view = view,
             durationMs = extraction.durationMs,
             videoPath = videoPath,
             videoWidth = extraction.width,

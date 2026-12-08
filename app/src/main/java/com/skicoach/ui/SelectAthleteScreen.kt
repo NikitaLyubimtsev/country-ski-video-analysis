@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skicoach.analysis.AthleteSeed
 import com.skicoach.analysis.BBox
 import com.skicoach.analysis.PickerFrame
+import com.skicoach.data.CameraView
 import com.skicoach.data.Technique
 import com.skicoach.ui.theme.Lime
 import com.skicoach.ui.theme.TextMuted
@@ -87,6 +88,7 @@ private fun fitRect(box: IntSize, frameWidth: Int, frameHeight: Int): ImageRect 
 fun SelectAthleteScreen(
     videoPath: String,
     technique: Technique,
+    view: CameraView = CameraView.SIDE,
     onBack: () -> Unit,
     onSelected: (AthleteSeed) -> Unit,
     onSkip: () -> Unit,
@@ -127,7 +129,7 @@ fun SelectAthleteScreen(
                 .padding(horizontal = 20.dp),
         ) {
             Text(
-                technique.label,
+                "${technique.label} · ${view.short}",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(

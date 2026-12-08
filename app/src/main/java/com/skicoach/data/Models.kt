@@ -46,6 +46,30 @@ enum class Technique(
     ),
 }
 
+/** Ракурс съёмки: от него зависит, какие метрики надёжны. */
+@Serializable
+enum class CameraView(
+    val label: String,
+    val short: String,
+    val hint: String,
+) {
+    SIDE(
+        label = "Сбоку",
+        short = "Сбоку",
+        hint = "Снимайте сбоку, чтобы лыжник двигался слева направо.",
+    ),
+    FRONT(
+        label = "Спереди",
+        short = "Спереди",
+        hint = "Снимайте навстречу лыжнику: хорошо видна симметрия и работа рук.",
+    ),
+    BACK(
+        label = "Со спины",
+        short = "Сзади",
+        hint = "Снимайте вслед: видны симметрия, таз и работа палок.",
+    ),
+}
+
 /** Формат AI-разбора DeepSeek. */
 @Serializable
 enum class AiMode(
@@ -226,6 +250,8 @@ data class Session(
     val aiUsage: AiUsage? = null,
     /** Подробный отчёт DeepSeek в режиме экспертизы. */
     val aiReport: String? = null,
+    /** Ракурс съёмки (сбоку/спереди/сзади). */
+    val view: CameraView = CameraView.SIDE,
 )
 
 @Serializable

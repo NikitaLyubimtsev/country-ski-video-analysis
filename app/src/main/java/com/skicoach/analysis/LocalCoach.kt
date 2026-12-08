@@ -1,5 +1,6 @@
 package com.skicoach.analysis
 
+import com.skicoach.data.CameraView
 import com.skicoach.data.Finding
 import com.skicoach.data.Metric
 import com.skicoach.data.Severity
@@ -24,20 +25,30 @@ data class AnalysisResult(
  */
 class LocalCoach(private val calculator: MetricsCalculator = MetricsCalculator()) {
 
-    fun analyze(technique: Technique, computed: MetricsCalculator.Computed): AnalysisResult {
+    fun analyze(
+        technique: Technique,
+        computed: MetricsCalculator.Computed,
+        view: CameraView = CameraView.SIDE,
+    ): AnalysisResult {
         val findings = mutableListOf<Finding>()
         val positives = mutableListOf<Finding>()
 
         analyzeCadence(technique, computed, findings)
         analyzeLegs(technique, computed, findings, positives)
-        analyzeTorso(technique, computed, findings, positives)
+        if (view == CameraView.SIDE) {
+            analyzeTorso(technique, computed, findings, positives)
+        } else {
+            analyzeFrontal(computed, findings, positives)
+        }
         analyzeArms(technique, computed, findings, positives)
 
         if (technique != Technique.CLASSIC_DOUBLE_POLE) {
             analyzeSymmetry(computed, findings)
             analyzeVertical(computed, findings)
         }
-        if (technique == Technique.CLASSIC_DIAGONAL || technique == Technique.SKATE_V1) {
+        if (view == CameraView.SIDE &&
+            (technique == Technique.CLASSIC_DIAGONAL || technique == Technique.SKATE_V1)
+        ) {
             analyzePlantLag(computed, findings)
         }
         if (technique == Technique.SKATE_V2) {
@@ -50,9 +61,9 @@ class LocalCoach(private val calculator: MetricsCalculator = MetricsCalculator()
 
         val score = scoreOf(ordered)
         return AnalysisResult(
-            metrics = calculator.toMetrics(computed, technique),
+            metrics = calculator.toMetrics(computed, technique, view),
             findings = ordered,
-            summary = buildSummary(technique, score, findings, positives),
+            summary = buildSummary(technique, view, score, findings, positives),
             score = score,
         )
     }
@@ -203,6 +214,42 @@ class LocalCoach(private val calculator: MetricsCalculator = MetricsCalculator()
                 title = "Отличное разгибание ноги",
                 detail = "Толчок завершается почти полным разгибанием (${ext.roundToInt()}°) — " +
                     "усилие передаётся в продвижение, а не в подсед.",
+                severity = Severity.POSITIVE,
+            )
+        }
+    }
+
+    private fun analyzeFrontal(
+        computed: MetricsCalculator.Computed,
+        findings: MutableList<Finding>,
+        positives: MutableList<Finding>,
+    ) {
+        val offset = computed.frontalOffset ?: return
+        val value = offset.roundToInt()
+        when {
+            offset > 15f -> findings += Finding(
+                code = "frontal_high",
+                title = "Корпус заваливается в сторону",
+                detail = "Ось плечи–таз смещена на $value% ширины плеч. При виде спереди/сзади это " +
+                    "признак потери баланса и неравномерной нагрузки на ноги.",
+                severity = Severity.MAJOR,
+                drill = "Баланс на одной лыже, наклон корпуса строго над опорой, видео спереди.",
+                metric = "frontal",
+            )
+
+            offset > 8f -> findings += Finding(
+                code = "frontal_minor",
+                title = "Небольшой перекос корпуса",
+                detail = "Ось плечи–таз смещена на $value% ширины плеч — стоит выровнять.",
+                severity = Severity.MINOR,
+                drill = "Упражнения на стабильность таза и перенос веса без завала в сторону.",
+                metric = "frontal",
+            )
+
+            else -> positives += Finding(
+                code = "frontal_good",
+                title = "Ровная ось корпуса",
+                detail = "Смещение плечи–таз $value% — корпус держится над опорой.",
                 severity = Severity.POSITIVE,
             )
         }
@@ -444,6 +491,7 @@ class LocalCoach(private val calculator: MetricsCalculator = MetricsCalculator()
 
     private fun buildSummary(
         technique: Technique,
+        view: CameraView,
         score: Int,
         findings: List<Finding>,
         positives: List<Finding>,
@@ -461,6 +509,10 @@ class LocalCoach(private val calculator: MetricsCalculator = MetricsCalculator()
             }
             if (strong.isNotBlank()) {
                 append("Сильные стороны: $strong.")
+            }
+            if (view != CameraView.SIDE) {
+                append(" Ракурс ${view.label.lowercase()}: наклон корпуса вперёд не оценивается, " +
+                    "зато видна симметрия.")
             }
         }.trim()
     }

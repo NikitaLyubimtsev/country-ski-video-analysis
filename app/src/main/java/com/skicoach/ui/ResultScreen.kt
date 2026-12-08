@@ -245,7 +245,13 @@ fun ResultScreen(
                             Spacer(Modifier.width(18.dp))
                             Column {
                                 Text(
-                                    current.technique.label,
+                                    buildString {
+                                        append(current.technique.label)
+                                        if (current.view != com.skicoach.data.CameraView.SIDE) {
+                                            append(" · ")
+                                            append(current.view.short.lowercase())
+                                        }
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -667,7 +673,7 @@ private fun AiReportCard(report: String) {
 }
 
 private fun buildShareText(session: Session): String = buildString {
-    appendLine("Лыжный тренер — ${session.technique.label}")
+    appendLine("Лыжный тренер — ${session.technique.label} (${session.view.short.lowercase()})")
     appendLine("Оценка техники: ${session.score}/100")
     appendLine()
     appendLine(session.summary)
