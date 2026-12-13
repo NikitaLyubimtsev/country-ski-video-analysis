@@ -4,6 +4,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
@@ -111,6 +112,7 @@ class TrimViewModel(
             val lossless = withContext(Dispatchers.IO) {
                 LosslessTrimmer.trim(File(sourcePath), output, start, end)
             }
+            Log.d("TrimVM", "lossless=$lossless start=$start end=$end")
             if (lossless) {
                 _state.update {
                     it.copy(trimming = false, progress = 1f, outputPath = output.absolutePath)
@@ -137,8 +139,15 @@ class TrimViewModel(
         val tx = Transformer.Builder(container.appContext)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    _state.update {
-                        it.copy(trimming = false, progress = 1f, outputPath = output.absolutePath)
+                    // Transformer мог потерять/удвоить rotation — возвращаем
+                    // ориентацию исходника без повторного кодирования.
+                    viewModelScope.launch {
+                        withContext(Dispatchers.IO) {
+                            LosslessTrimmer.normalizeOrientation(File(sourcePath), output)
+                        }
+                        _state.update {
+                            it.copy(trimming = false, progress = 1f, outputPath = output.absolutePath)
+                        }
                     }
                 }
 

@@ -2,8 +2,10 @@ package com.skicoach.ui
 
 import android.media.MediaCodec
 import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
 
@@ -28,6 +30,58 @@ object LosslessTrimmer {
         endMs: Long,
     ): Boolean {
         if (!source.exists() || endMs <= startMs) return false
+        if (trimInternal(source, output, startMs, endMs, includeAudio = true)) return true
+        // Часть телефонов пишет аудио в кодеке, который MediaMuxer не принимает.
+        // Для анализа звук не нужен — повторяем без звуковой дорожки, чтобы
+        // не уходить в перекодирующий Transformer и не терять ориентацию.
+        Log.w("LosslessTrim", "retry without audio")
+        return trimInternal(source, output, startMs, endMs, includeAudio = false)
+    }
+
+    /**
+     * Приводит ориентацию уже готового файла к ориентации исходника.
+     * Нужен только для запасного пути через Transformer: если перекодировщик
+     * потерял rotation, возвращаем его без повторного кодирования.
+     */
+    fun normalizeOrientation(source: File, target: File): Boolean {
+        return try {
+            val sourceRotation = readRotation(source)
+            val targetRotation = readRotation(target)
+            val sourceSize = readSize(source)
+            val targetSize = readSize(target)
+            if (sourceSize == null || targetSize == null) return targetRotation == sourceRotation
+            val swapped = sourceSize.first != sourceSize.second &&
+                targetSize.first == sourceSize.second &&
+                targetSize.second == sourceSize.first
+            // Если пиксели перекодировщик уже развернул, метаданные должны быть 0.
+            // Если размеры те же — должны совпадать с исходным поворотом.
+            val expected = if (swapped) 0 else sourceRotation
+            if (targetRotation == expected) return true
+            Log.d(
+                "LosslessTrim",
+                "normalize rotation ${targetRotation} -> $expected " +
+                    "(source $sourceRotation, ${sourceSize.first}x${sourceSize.second})",
+            )
+            val temp = File(target.parentFile, "${target.name}.rot")
+            if (remux(target, temp, expected)) {
+                if (target.delete()) temp.renameTo(target) else false
+            } else {
+                temp.delete()
+                false
+            }
+        } catch (e: Exception) {
+            Log.w("LosslessTrim", "normalize failed: ${e.message}", e)
+            false
+        }
+    }
+
+    private fun trimInternal(
+        source: File,
+        output: File,
+        startMs: Long,
+        endMs: Long,
+        includeAudio: Boolean,
+    ): Boolean {
         var extractor: MediaExtractor? = null
         var muxer: MediaMuxer? = null
         var muxerStarted = false
@@ -37,10 +91,10 @@ object LosslessTrimmer {
             var videoTrack = -1
             var audioTrack = -1
             for (index in 0 until extractor.trackCount) {
-                val mime = extractor.getTrackFormat(index).getString(MediaFormatMime) ?: continue
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) ?: continue
                 when {
                     mime.startsWith("video/") && videoTrack < 0 -> videoTrack = index
-                    mime.startsWith("audio/") && audioTrack < 0 -> audioTrack = index
+                    mime.startsWith("audio/") && audioTrack < 0 && includeAudio -> audioTrack = index
                 }
             }
             if (videoTrack < 0) return false
@@ -65,7 +119,7 @@ object LosslessTrimmer {
             muxer.start()
             muxerStarted = true
 
-            val buffer = ByteBuffer.allocateDirect(8 * 1024 * 1024)
+            val buffer = ByteBuffer.allocateDirect(16 * 1024 * 1024)
             val info = MediaCodec.BufferInfo()
             var videoSamples = 0
 
@@ -94,6 +148,7 @@ object LosslessTrimmer {
             }
             success = videoSamples > 0
         } catch (e: Exception) {
+            Log.w("LosslessTrim", "trim failed: ${e.message}", e)
             success = false
         } finally {
             if (muxerStarted) runCatching { muxer?.stop() }
@@ -106,9 +161,54 @@ object LosslessTrimmer {
         return success
     }
 
+    /** Полный ремукс без изменения временных меток, с нужным orientation hint. */
+    private fun remux(source: File, output: File, rotation: Int): Boolean {
+        var extractor: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        var started = false
+        var success = false
+        try {
+            extractor = MediaExtractor().apply { setDataSource(source.absolutePath) }
+            if (extractor.trackCount == 0) return false
+            val trackMap = LinkedHashMap<Int, Int>()
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            for (index in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) ?: continue
+                if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
+                extractor.selectTrack(index)
+                trackMap[index] = muxer.addTrack(extractor.getTrackFormat(index))
+            }
+            if (trackMap.isEmpty()) return false
+            muxer.setOrientationHint(rotation)
+            muxer.start()
+            started = true
+
+            val buffer = ByteBuffer.allocateDirect(16 * 1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                val outTrack = trackMap[extractor.sampleTrackIndex] ?: break
+                info.set(0, size, extractor.sampleTime.coerceAtLeast(0L), extractor.sampleFlags)
+                muxer.writeSampleData(outTrack, buffer, info)
+                extractor.advance()
+            }
+            success = true
+        } catch (e: Exception) {
+            Log.w("LosslessTrim", "remux failed: ${e.message}", e)
+            success = false
+        } finally {
+            if (started) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+            runCatching { extractor?.release() }
+            if (!success) runCatching { output.delete() }
+        }
+        return success
+    }
+
     private fun readRotation(file: File): Int {
         val retriever = MediaMetadataRetriever()
-        return try {
+        val fromRetriever = try {
             retriever.setDataSource(file.absolutePath)
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull() ?: 0
@@ -117,7 +217,42 @@ object LosslessTrimmer {
         } finally {
             runCatching { retriever.release() }
         }
+        if (fromRetriever != 0) return fromRetriever
+
+        // На части контейнеров поворот лежит в матрице трека, а не в
+        // отдельном теге, который отдаёт MediaMetadataRetriever.
+        var extractor: MediaExtractor? = null
+        return try {
+            extractor = MediaExtractor().apply { setDataSource(file.absolutePath) }
+            var rotation = 0
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                if (!format.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")) continue
+                if (format.containsKey("rotation-degrees")) {
+                    rotation = format.getInteger("rotation-degrees")
+                }
+            }
+            rotation
+        } catch (e: Exception) {
+            0
+        } finally {
+            runCatching { extractor?.release() }
+        }
     }
 
-    private const val MediaFormatMime = "mime"
+    private fun readSize(file: File): Pair<Int, Int>? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull() ?: 0
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull() ?: 0
+            if (width > 0 && height > 0) width to height else null
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
 }
