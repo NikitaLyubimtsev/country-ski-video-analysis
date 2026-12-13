@@ -11,11 +11,6 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
-import androidx.media3.effect.Presentation
-import androidx.media3.effect.ScaleAndRotateTransformation
-import androidx.media3.transformer.EditedMediaItem
-import androidx.media3.transformer.EditedMediaItemSequence
-import androidx.media3.transformer.Effects
 import androidx.media3.transformer.Transformer
 import com.skicoach.AppContainer
 import com.skicoach.analysis.Mp4Rotation
@@ -137,7 +132,7 @@ class TrimViewModel(
             _state.update { it.copy(error = "Слишком короткий фрагмент.") }
             return
         }
-        if (start <= 0L && end >= state.durationMs - 150L) {
+        if (start <= 0L && end >= state.durationMs - 150L && state.sourceRotation == 0) {
             _state.update { it.copy(outputPath = sourcePath) }
             return
         }
@@ -145,31 +140,38 @@ class TrimViewModel(
         val output = container.sessionStore.newVideoFile("trim")
 
         _state.update { it.copy(trimming = true, progress = 0.05f, error = null) }
-        startLossless(start, end, output)
+        val rotation = state.sourceRotation
+        if (rotation != 0) {
+            startGlNormalizer(start, end, output, rotation)
+        } else {
+            startLossless(start, end, output)
+        }
     }
 
-    private fun startFrameNormalizer(
+    private fun startGlNormalizer(
         start: Long,
         end: Long,
         output: File,
         rotation: Int,
     ) {
         viewModelScope.launch {
-            val ok = FrameNormalizer.normalize(
-                source = File(sourcePath),
-                output = output,
-                startMs = start,
-                endMs = end,
-                rotationDegrees = rotation,
-            ) { progress ->
-                _state.update { it.copy(progress = progress.coerceIn(0f, 0.99f)) }
+            val ok = withContext(Dispatchers.Default) {
+                GlVideoNormalizer.normalize(
+                    source = File(sourcePath),
+                    output = output,
+                    startMs = start,
+                    endMs = end,
+                    rotationDegrees = rotation,
+                ) { progress ->
+                    _state.update { it.copy(progress = progress.coerceIn(0f, 0.99f)) }
+                }
             }
             if (ok) {
                 _state.update {
                     it.copy(trimming = false, progress = 1f, outputPath = output.absolutePath)
                 }
             } else {
-                Log.w("TrimVM", "frame normalizer failed, fallback lossless")
+                Log.w("TrimVM", "GL normalizer failed, fallback lossless")
                 runCatching { output.delete() }
                 startLossless(start, end, output)
             }
@@ -191,80 +193,6 @@ class TrimViewModel(
                 withContext(Dispatchers.Main.immediate) {
                     startTransformer(start, end, output)
                 }
-            }
-        }
-    }
-
-    private fun startNormalizer(
-        start: Long,
-        end: Long,
-        output: File,
-        rotation: Int,
-    ) {
-        Log.d("TrimVM", "normalize start rotation=$rotation")
-        val mediaItem = MediaItem.Builder()
-            .setUri(Uri.fromFile(File(sourcePath)))
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(start)
-                    .setEndPositionMs(end)
-                    .build()
-            )
-            .build()
-        val effects = Effects(
-            emptyList(),
-            listOf(
-                ScaleAndRotateTransformation.Builder()
-                    .setRotationDegrees(rotation.toFloat())
-                    .build(),
-            ),
-        )
-        val edited = EditedMediaItem.Builder(mediaItem)
-            .setFrameRate(30)
-            .setEffects(effects)
-            .build()
-        val composition = Composition.Builder(EditedMediaItemSequence(edited)).build()
-        val tx = Transformer.Builder(container.appContext)
-            .setVideoMimeType(MimeTypes.VIDEO_H264)
-            .setPortraitEncodingEnabled(true)
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    _state.update {
-                        it.copy(trimming = false, progress = 1f, outputPath = output.absolutePath)
-                    }
-                }
-
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException,
-                ) {
-                    Log.w("TrimVM", "normalize failed: ${exportException.message}", exportException)
-                    runCatching { output.delete() }
-                    // Если перекодирование не удалось, хотя бы сохраняем
-                    // исходную ориентацию lossless-путём.
-                    startLossless(start, end, output)
-                }
-            })
-            .build()
-        transformer = tx
-        try {
-            tx.start(composition, output.absolutePath)
-        } catch (e: Exception) {
-            Log.w("TrimVM", "normalize start failed: ${e.message}", e)
-            runCatching { output.delete() }
-            startLossless(start, end, output)
-            return
-        }
-        progressJob?.cancel()
-        progressJob = viewModelScope.launch {
-            val holder = ProgressHolder()
-            while (isActive && _state.value.trimming) {
-                val status = tx.getProgress(holder)
-                if (status == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    _state.update { it.copy(progress = holder.progress / 100f) }
-                }
-                delay(250)
             }
         }
     }

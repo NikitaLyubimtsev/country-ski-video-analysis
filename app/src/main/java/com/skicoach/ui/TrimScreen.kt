@@ -227,7 +227,12 @@ fun TrimScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "Превью повторяет выбранный фрагмент. Обрезка сохраняет ориентацию исходного видео.",
+                        if (state.sourceRotation != 0) {
+                            "Превью может быть повёрнуто. При обрезке видео нормализуется в H.264 960p " +
+                                "с правильной ориентацией; звук не сохраняется."
+                        } else {
+                            "Превью повторяет выбранный фрагмент. Обрезка сохраняет ориентацию исходного видео."
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,
                     )
@@ -278,11 +283,23 @@ fun TrimScreen(
                     Text("Обрезать и продолжить")
                 }
                 TextButton(
-                    onClick = { onReady(videoPath) },
+                    onClick = {
+                        if (state.sourceRotation != 0) {
+                            // Даже без обрезки повёрнутое видео нужно
+                            // нормализовать, иначе анализ снова получит
+                            // неверную систему координат.
+                            viewModel.trim()
+                        } else {
+                            onReady(videoPath)
+                        }
+                    },
                     enabled = !state.trimming,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Без обрезки", color = TextMuted)
+                    Text(
+                        if (state.sourceRotation != 0) "Нормализовать без обрезки" else "Без обрезки",
+                        color = TextMuted,
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
             }
