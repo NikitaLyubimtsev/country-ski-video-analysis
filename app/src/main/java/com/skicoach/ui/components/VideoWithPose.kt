@@ -21,6 +21,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.skicoach.R
+import com.skicoach.analysis.LinkHighlight
+import com.skicoach.data.Landmark
 import com.skicoach.data.PoseFrame
 import kotlinx.coroutines.delay
 import java.io.File
@@ -39,6 +41,7 @@ fun VideoWithPose(
     seekTo: Long?,
     showSkeleton: Boolean,
     onSeekConsumed: () -> Unit,
+    highlights: List<LinkHighlight> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -71,8 +74,12 @@ fun VideoWithPose(
         }
     }
 
+    // Позы извлекаются с частотой 8–10 fps; для быстрого лыжника этого мало,
+    // поэтому между соседними кадрами интерполируем скелет.
     val currentFrame = remember(positionMs, pose) {
-        pose.minByOrNull { abs(it.tMs - positionMs) }?.takeIf { abs(it.tMs - positionMs) <= 260 }
+        // Небольшая компенсация задержки рендера плеера: currentPosition
+        // обычно чуть впереди реально показанного кадра.
+        frameAtPosition(pose, (positionMs - 35L).coerceAtLeast(0L))
     }
 
     Box(modifier = modifier.background(Color.Black), contentAlignment = Alignment.Center) {
@@ -92,8 +99,47 @@ fun VideoWithPose(
                 frame = currentFrame,
                 videoWidth = videoWidth,
                 videoHeight = videoHeight,
+                highlights = highlights,
                 modifier = Modifier.matchParentSize(),
             )
         }
     }
+}
+
+/**
+ * Линейная интерполяция скелета между двумя соседними кадрами позы.
+ * Так оверлей совпадает с видео не только в моменты кадров анализа.
+ */
+private fun frameAtPosition(pose: List<PoseFrame>, positionMs: Long): PoseFrame? {
+    if (pose.isEmpty()) return null
+    val sorted = pose.sortedBy { it.tMs }
+    val afterIndex = sorted.indexOfFirst { it.tMs >= positionMs }
+    if (afterIndex < 0) {
+        return sorted.last().takeIf { abs(it.tMs - positionMs) <= 300 }
+    }
+    if (afterIndex == 0) {
+        return sorted.first().takeIf { abs(it.tMs - positionMs) <= 300 }
+    }
+    val before = sorted[afterIndex - 1]
+    val after = sorted[afterIndex]
+    if (before.landmarks.size != after.landmarks.size || before.landmarks.isEmpty()) {
+        return sorted.minByOrNull { abs(it.tMs - positionMs) }
+            ?.takeIf { abs(it.tMs - positionMs) <= 260 }
+    }
+    val span = (after.tMs - before.tMs).toFloat()
+    if (span <= 0f || span > 500f) {
+        return sorted.minByOrNull { abs(it.tMs - positionMs) }
+            ?.takeIf { abs(it.tMs - positionMs) <= 260 }
+    }
+    val fraction = ((positionMs - before.tMs) / span).coerceIn(0f, 1f)
+    val landmarks = before.landmarks.mapIndexed { index, start ->
+        val end = after.landmarks[index]
+        Landmark(
+            x = start.x + (end.x - start.x) * fraction,
+            y = start.y + (end.y - start.y) * fraction,
+            z = start.z + (end.z - start.z) * fraction,
+            visibility = minOf(start.visibility, end.visibility),
+        )
+    }
+    return PoseFrame(positionMs, landmarks)
 }

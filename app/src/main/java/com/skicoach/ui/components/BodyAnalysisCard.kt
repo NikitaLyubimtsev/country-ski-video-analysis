@@ -6,11 +6,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -34,13 +39,16 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.skicoach.analysis.LinkHighlight
 import com.skicoach.analysis.PoseSignals
+import com.skicoach.analysis.TechniqueHighlights
 import com.skicoach.data.CameraView
 import com.skicoach.data.Landmark
 import com.skicoach.data.POSE_CONNECTIONS
 import com.skicoach.data.PoseFrame
 import com.skicoach.data.PoseIndex
 import com.skicoach.data.Session
+import com.skicoach.data.Severity
 import com.skicoach.ui.theme.CardBg
 import com.skicoach.ui.theme.Danger
 import com.skicoach.ui.theme.Ice
@@ -80,6 +88,7 @@ fun BodyAnalysisCard(session: Session) {
     var is3D by rememberSaveable(session.id) { mutableStateOf(false) }
     var showIdeal by rememberSaveable(session.id) { mutableStateOf(false) }
     val frame = remember(session.id) { representativeFrame(session) }
+    val linkHighlights = remember(session.id) { TechniqueHighlights.forSession(session) }
     val landmarks = frame?.landmarks ?: canonicalLandmarks()
     val hasPose = frame != null && session.pose.isNotEmpty()
     val width = session.videoWidth.takeIf { it > 0 } ?: 1000
@@ -95,7 +104,7 @@ fun BodyAnalysisCard(session: Session) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text("Карта анализа", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Цветом показано, какие звенья участвуют в расчёте показателя",
+                "Тонкий серый скелет — ориентир; цветом — звенья, где метрики вышли за норму",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -172,7 +181,17 @@ fun BodyAnalysisCard(session: Session) {
                     is3D = is3D,
                     showIdeal = showIdeal,
                     view = session.view,
+                    highlights = linkHighlights,
                 )
+            }
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LegendDot(Lime, "норма")
+                LegendDot(Warn, "пограничное")
+                LegendDot(Danger, "нарушение")
             }
             Text(
                 group.hint,
@@ -233,6 +252,7 @@ private fun DrawScope.drawBodyMap(
     is3D: Boolean,
     showIdeal: Boolean,
     view: com.skicoach.data.CameraView,
+    highlights: List<LinkHighlight>,
 ) {
     val yaw = if (is3D) Math.toRadians(-28.0).toFloat() else 0f
     val cosYaw = kotlin.math.cos(yaw)
@@ -304,11 +324,34 @@ private fun DrawScope.drawBodyMap(
             color = Color(0xFF3A4552),
             start = start,
             end = end,
-            strokeWidth = 2.dp.toPx(),
+            strokeWidth = 1.4.dp.toPx(),
         )
     }
     landmarks.forEachIndexed { index, _ ->
-        point(index)?.let { drawCircle(Color(0xFF2A333D), radius = 3.dp.toPx(), center = it) }
+        point(index)?.let { drawCircle(Color(0xFF2A333D), radius = 2.dp.toPx(), center = it) }
+    }
+
+    // Нарушения подсвечиваем на всём скелете, независимо от выбранной группы.
+    highlights.forEach { issue ->
+        val start = point(issue.from) ?: return@forEach
+        val end = point(issue.to) ?: return@forEach
+        val issueColor = when (issue.severity) {
+            Severity.CRITICAL -> Danger
+            Severity.MAJOR -> Warn
+            else -> Lime
+        }
+        drawLine(
+            color = issueColor.copy(alpha = 0.22f),
+            start = start,
+            end = end,
+            strokeWidth = 6.dp.toPx(),
+        )
+        drawLine(
+            color = issueColor,
+            start = start,
+            end = end,
+            strokeWidth = 2.8.dp.toPx(),
+        )
     }
 
     val activeColor = Lime
@@ -321,22 +364,43 @@ private fun DrawScope.drawBodyMap(
         AnalysisGroup.RHYTHM -> connections = POSE_CONNECTIONS
     }
 
+    val issueMap = highlights.associate { (it.from to it.to) to it.severity }
+    fun severityColor(a: Int, b: Int, fallback: Color): Color = when (issueMap[a to b]) {
+        Severity.CRITICAL -> Danger
+        Severity.MAJOR -> Warn
+        else -> fallback
+    }
+
     if (group == AnalysisGroup.SYMMETRY) {
         LEFT_LEG.forEach { (a, b) ->
             val start = point(a) ?: return@forEach
             val end = point(b) ?: return@forEach
-            drawLine(Ice, start, end, strokeWidth = 5.dp.toPx())
+            drawLine(severityColor(a, b, Ice), start, end, strokeWidth = 3.dp.toPx())
         }
         RIGHT_LEG.forEach { (a, b) ->
             val start = point(a) ?: return@forEach
             val end = point(b) ?: return@forEach
-            drawLine(Warn, start, end, strokeWidth = 5.dp.toPx())
+            drawLine(severityColor(a, b, Warn), start, end, strokeWidth = 3.dp.toPx())
         }
     } else {
         connections.forEach { (a, b) ->
             val start = point(a) ?: return@forEach
             val end = point(b) ?: return@forEach
-            drawLine(activeColor, start, end, strokeWidth = 5.dp.toPx())
+            val issue = issueMap[a to b]
+            if (issue != null) {
+                drawLine(
+                    color = severityColor(a, b, activeColor).copy(alpha = 0.25f),
+                    start = start,
+                    end = end,
+                    strokeWidth = 7.dp.toPx(),
+                )
+            }
+            drawLine(
+                color = severityColor(a, b, activeColor),
+                start = start,
+                end = end,
+                strokeWidth = if (issue != null) 3.5.dp.toPx() else 2.4.dp.toPx(),
+            )
         }
     }
 
@@ -349,8 +413,8 @@ private fun DrawScope.drawBodyMap(
     }
     joints.forEach { index ->
         point(index)?.let {
-            drawCircle(activeColor, radius = 5.dp.toPx(), center = it)
-            drawCircle(Color.Black.copy(alpha = 0.35f), radius = 7.dp.toPx(), center = it, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            drawCircle(activeColor, radius = 3.2.dp.toPx(), center = it)
+            drawCircle(Color.Black.copy(alpha = 0.35f), radius = 4.5.dp.toPx(), center = it, style = androidx.compose.ui.graphics.drawscope.Stroke(0.8.dp.toPx()))
         }
     }
 
@@ -540,4 +604,22 @@ private fun canonicalLandmarks(): List<Landmark> {
     set(PoseIndex.LEFT_FOOT, 0.37f, 0.89f)
     set(PoseIndex.RIGHT_FOOT, 0.63f, 0.88f)
     return landmarks
+}
+
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(color, CircleShape)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }

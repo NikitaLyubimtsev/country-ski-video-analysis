@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skicoach.analysis.DeepSeekPricing
 import com.skicoach.analysis.ReferenceProfiles
+import com.skicoach.analysis.TechniqueHighlights
 import com.skicoach.data.AiMode
 import com.skicoach.data.AiUsage
 import com.skicoach.data.Finding
@@ -152,6 +153,8 @@ fun ResultScreen(
             return@Scaffold
         }
 
+        val linkHighlights = remember(current.id) { TechniqueHighlights.forSession(current) }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -185,6 +188,7 @@ fun ResultScreen(
                                 seekTo = seekTo.takeIf { it >= 0 },
                                 showSkeleton = showSkeleton,
                                 onSeekConsumed = { seekTo = -1L },
+                                highlights = linkHighlights,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(ratio),
@@ -207,6 +211,13 @@ fun ResultScreen(
                                     checkedThumbColor = Color(0xFF14200A),
                                     checkedTrackColor = Lime,
                                 ),
+                            )
+                        }
+                        if (linkHighlights.isNotEmpty()) {
+                            Text(
+                                "Красный и жёлтый — звенья, где метрики вышли за норму.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         current.tracking?.let { tracking ->
