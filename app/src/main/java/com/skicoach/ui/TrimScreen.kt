@@ -181,7 +181,7 @@ fun TrimScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "Превью повторяет только выбранный фрагмент.",
+                        "Превью повторяет выбранный фрагмент. Обрезка сохраняет ориентацию исходного видео.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,
                     )

@@ -105,6 +105,25 @@ class TrimViewModel(
         }
 
         val output = container.sessionStore.newVideoFile("trim")
+
+        _state.update { it.copy(trimming = true, progress = 0.05f, error = null) }
+        viewModelScope.launch {
+            val lossless = withContext(Dispatchers.IO) {
+                LosslessTrimmer.trim(File(sourcePath), output, start, end)
+            }
+            if (lossless) {
+                _state.update {
+                    it.copy(trimming = false, progress = 1f, outputPath = output.absolutePath)
+                }
+            } else {
+                withContext(Dispatchers.Main.immediate) {
+                    startTransformer(start, end, output)
+                }
+            }
+        }
+    }
+
+    private fun startTransformer(start: Long, end: Long, output: File) {
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.fromFile(File(sourcePath)))
             .setClippingConfiguration(
@@ -114,8 +133,7 @@ class TrimViewModel(
                     .build()
             )
             .build()
-
-        _state.update { it.copy(trimming = true, progress = 0f, error = null) }
+        _state.update { it.copy(progress = 0f, error = null) }
         val tx = Transformer.Builder(container.appContext)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {

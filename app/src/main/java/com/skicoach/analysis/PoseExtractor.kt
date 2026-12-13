@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -112,23 +113,56 @@ class PoseExtractor(
                 val candidates = if (bitmap == null) {
                     emptyList()
                 } else {
+                    // MPImage.close() освобождает исходный Bitmap, поэтому для
+                    // гистограммы внешнего вида держим независимую копию.
+                    val appearanceSource = bitmap.copy(Bitmap.Config.ARGB_8888, false)
                     val detected = detect(landmarker, bitmap)
+                    val enriched = detected.map { candidate ->
+                        candidate.copy(
+                            appearance = appearanceSource?.let {
+                                Appearance.fromBitmap(it, candidate.bbox)
+                            }
+                        )
+                    }
+                    appearanceSource?.recycle()
                     bitmap.recycle()
-                    detected
+                    enriched
                 }
                 candidateFrames += CandidateFrame(tMs, candidates)
                 onProgress((index + 1).toFloat() / frameCount)
             }
 
-            val tracked = AthleteTracker().track(candidateFrames, seed)
+            // Рамка выбранного спортсмена приходит из навигации без гистограммы
+            // внешнего вида. Берём её с ближайшего кадра анализа, чтобы трекер
+            // мог отличать выбранного от других людей по одежде.
+            val resolvedSeed = seed?.let { original ->
+                if (original.appearance != null) {
+                    original
+                } else {
+                    val seedFrameIndex = candidateFrames.indices.minByOrNull {
+                        abs(candidateFrames[it].tMs - original.tMs)
+                    }
+                    val seedCandidate = seedFrameIndex?.let { index ->
+                        candidateFrames[index].candidates.maxByOrNull {
+                            original.bbox.iou(it.bbox)
+                        }
+                    }
+                    if (seedCandidate != null && original.bbox.iou(seedCandidate.bbox) >= 0.05f) {
+                        original.copy(appearance = seedCandidate.appearance)
+                    } else {
+                        original
+                    }
+                }
+            }
+            val tracked = AthleteTracker().track(candidateFrames, resolvedSeed)
             // Если спортсмена выбрали вручную, не отбрасываем ролик из-за малого
             // покрытия: лучше отдать разбор с пометкой о низкой уверенности.
-            val minCoverage = if (seed != null) 0.02f else 0.08f
+            val minCoverage = if (resolvedSeed != null) 0.02f else 0.08f
             if (tracked.info.coverage < minCoverage) {
                 throw NoPoseDetectedException(
-                    if (seed != null) {
-                        "Выбранный спортсмен виден меньше 20% кадров. Выберите кадр, где он крупнее, " +
-                            "или снимите ближе и по центру."
+                    if (resolvedSeed != null) {
+                        "Выбранного спортсмена почти не видно (меньше 2% кадров). Выберите кадр, " +
+                            "где он крупнее, или снимите ближе и по центру."
                     } else {
                         "На видео не удалось уверенно найти одного спортсмена. Снимите лыжника " +
                             "целиком, сбоку, чтобы он занимал большую часть кадра."

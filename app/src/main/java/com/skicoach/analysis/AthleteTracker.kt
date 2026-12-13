@@ -43,12 +43,20 @@ data class BBox(
         val b = max(other.area, 0.000001f)
         return min(a, b) / max(a, b)
     }
+
+    fun shift(dx: Float, dy: Float): BBox = BBox(
+        left = left + dx,
+        top = top + dy,
+        right = right + dx,
+        bottom = bottom + dy,
+    )
 }
 
 data class PoseCandidate(
     val landmarks: List<Landmark>,
     val bbox: BBox,
     val visibility: Float,
+    val appearance: Appearance? = null,
 )
 
 data class CandidateFrame(
@@ -60,6 +68,7 @@ data class CandidateFrame(
 data class AthleteSeed(
     val tMs: Long,
     val bbox: BBox,
+    val appearance: Appearance? = null,
 )
 
 data class TrackingResult(
@@ -76,7 +85,7 @@ data class TrackingResult(
  * стартах MediaPipe может менять порядок людей от кадра к кадру.
  */
 class AthleteTracker(
-    private val maxGapFrames: Int = 8,
+    private val maxGapFrames: Int = 12,
     private val minArea: Float = 0.004f,
     private val minVisibility: Float = 0.25f,
     private val iouThreshold: Float = 0.10f,
@@ -91,8 +100,17 @@ class AthleteTracker(
         var count: Int = 0,
         var areaSum: Float = 0f,
         var visibilitySum: Float = 0f,
+        var appearance: Appearance? = null,
+        var velocityX: Float = 0f,
+        var velocityY: Float = 0f,
         val points: MutableMap<Int, List<Landmark>> = mutableMapOf(),
-    )
+        val boxes: MutableMap<Int, BBox> = mutableMapOf(),
+    ) {
+        fun predictedBox(frameIndex: Int): BBox {
+            val dt = (frameIndex - lastIndex).coerceAtLeast(1)
+            return lastBox.shift(velocityX * dt, velocityY * dt)
+        }
+    }
 
     fun track(frames: List<CandidateFrame>, seed: AthleteSeed? = null): TrackingResult {
         val tracks = ArrayList<Track>()
@@ -108,16 +126,25 @@ class AthleteTracker(
             val pairs = ArrayList<Triple<Track, Int, Float>>()
             tracks.forEach { track ->
                 if (index - track.lastIndex <= maxGapFrames) {
+                    val predicted = track.predictedBox(index)
                     candidates.forEachIndexed { candidateIndex, candidate ->
-                        val iou = track.lastBox.iou(candidate.bbox)
-                        val distance = track.lastBox.centerDistance(candidate.bbox)
-                        val sizeRatio = track.lastBox.sizeRatio(candidate.bbox)
+                        val iou = predicted.iou(candidate.bbox)
+                        val distance = predicted.centerDistance(candidate.bbox)
+                        val sizeRatio = predicted.sizeRatio(candidate.bbox)
+                        val appearance = track.appearance?.similarity(candidate.appearance)
+                            ?: candidate.appearance?.let { 0.5f }
+                            ?: 0.5f
                         val closeEnough = iou >= iouThreshold ||
-                            (distance <= distanceThreshold && sizeRatio >= 0.35f)
-                        if (closeEnough) {
-                            val score = iou * 3f +
-                                (1f - distance.coerceIn(0f, 1f)) +
-                                (1f - abs(1f - sizeRatio)).coerceIn(0f, 1f) * 0.5f
+                            (distance <= distanceThreshold && sizeRatio >= 0.35f) ||
+                            (appearance >= 0.55f && distance <= 0.32f && sizeRatio >= 0.3f)
+                        // Если внешний вид явно другой, не перескакиваем на чужого,
+                        // даже когда он оказался рядом с предыдущей рамкой.
+                        val differentPerson = appearance < 0.28f && iou < 0.5f
+                        if (closeEnough && !differentPerson) {
+                            val score = iou * 2.5f +
+                                appearance * 2.2f +
+                                (1f - distance.coerceIn(0f, 1f)) * 1.2f +
+                                (1f - abs(1f - sizeRatio)).coerceIn(0f, 1f) * 0.3f
                             pairs += Triple(track, candidateIndex, score)
                         }
                     }
@@ -130,12 +157,20 @@ class AthleteTracker(
             pairs.forEach { (track, candidateIndex, _) ->
                 if (track.id in updatedTracks || candidateIndex in usedCandidates) return@forEach
                 val candidate = candidates[candidateIndex]
+                val dt = (index - track.lastIndex).coerceAtLeast(1)
+                val vx = (candidate.bbox.centerX - track.lastBox.centerX) / dt
+                val vy = (candidate.bbox.centerY - track.lastBox.centerY) / dt
+                track.velocityX = track.velocityX * 0.6f + vx * 0.4f
+                track.velocityY = track.velocityY * 0.6f + vy * 0.4f
+                track.appearance = track.appearance?.blended(candidate.appearance, 0.25f)
+                    ?: candidate.appearance
                 track.lastIndex = index
                 track.lastBox = candidate.bbox
                 track.count++
                 track.areaSum += candidate.bbox.area
                 track.visibilitySum += candidate.visibility
                 track.points[index] = candidate.landmarks
+                track.boxes[index] = candidate.bbox
                 usedCandidates += candidateIndex
                 updatedTracks += track.id
             }
@@ -150,7 +185,9 @@ class AthleteTracker(
                     count = 1,
                     areaSum = candidate.bbox.area,
                     visibilitySum = candidate.visibility,
+                    appearance = candidate.appearance,
                     points = mutableMapOf(index to candidate.landmarks),
+                    boxes = mutableMapOf(index to candidate.bbox),
                 )
             }
         }
@@ -184,6 +221,9 @@ class AthleteTracker(
             seedTrack != null && coverage < 0.5f ->
                 "Спортсмен выбран вручную, но виден только ${(coverage * 100).toInt()}% кадров — " +
                     "выберите кадр, где он лучше виден."
+            seedTrack != null && seed?.appearance != null ->
+                "Спортсмен выбран вручную; удерживаем его по внешнему виду и траектории " +
+                    "(${(coverage * 100).toInt()}% кадров)."
             seedTrack != null -> "Спортсмен выбран вручную; трекинг удерживает его ${(coverage * 100).toInt()}% кадров."
             peopleMax <= 1 -> "В кадре один человек — захват стабилен."
             coverage >= 0.8f -> "В кадре до $peopleMax человек. Выбран самый крупный и стабильный спортсмен."
@@ -213,15 +253,16 @@ class AthleteTracker(
     ): Track? {
         val seedIndex = frames.indices.minByOrNull { abs(frames[it].tMs - seed.tMs) } ?: return null
         val matches = tracks.mapNotNull { track ->
-            val point = track.points[seedIndex]
-                ?: track.points[seedIndex - 1]
-                ?: track.points[seedIndex + 1]
+            val box = track.boxes[seedIndex]
+                ?: track.boxes[seedIndex - 1]
+                ?: track.boxes[seedIndex + 1]
+                ?: track.points[seedIndex]?.let { bboxOf(it) }
                 ?: return@mapNotNull null
-            val box = bboxOf(point) ?: return@mapNotNull null
             val iou = seed.bbox.iou(box)
             val distance = seed.bbox.centerDistance(box)
             if (iou < 0.05f && distance > 0.2f) return@mapNotNull null
-            track to (iou * 2f + (1f - distance.coerceIn(0f, 1f)))
+            val appearance = seed.appearance?.similarity(track.appearance) ?: 0.5f
+            track to (iou * 2f + (1f - distance.coerceIn(0f, 1f)) + appearance * 1.5f)
         }
         return matches.maxByOrNull { it.second }?.first
     }

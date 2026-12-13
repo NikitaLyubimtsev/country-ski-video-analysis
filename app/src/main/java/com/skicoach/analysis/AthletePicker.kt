@@ -97,6 +97,9 @@ class AthletePicker(context: Context) : AutoCloseable {
             val display = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null
             val candidates = detectCandidates(landmarker, bitmap)
                 .filter { it.bbox.area >= 0.003f }
+                .map { candidate ->
+                    candidate.copy(appearance = Appearance.fromBitmap(display, candidate.bbox))
+                }
                 .sortedBy { it.bbox.left }
                 .take(5)
             PickerFrame(

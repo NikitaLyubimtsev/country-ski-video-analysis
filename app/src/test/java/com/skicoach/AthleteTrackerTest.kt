@@ -1,5 +1,6 @@
 package com.skicoach
 
+import com.skicoach.analysis.Appearance
 import com.skicoach.analysis.AthleteSeed
 import com.skicoach.analysis.AthleteTracker
 import com.skicoach.analysis.BBox
@@ -18,9 +19,16 @@ class AthleteTrackerTest {
         width: Float,
         height: Float,
         visibility: Float = 0.9f,
+        appearance: Appearance? = null,
     ): PoseCandidate {
         val landmarks = MutableList(33) { Landmark(x, y, 0f, 1f) }
-        return PoseCandidate(landmarks, BBox(x, y, x + width, y + height), visibility)
+        return PoseCandidate(landmarks, BBox(x, y, x + width, y + height), visibility, appearance)
+    }
+
+    private fun appearance(vararg bins: Int): Appearance {
+        val values = FloatArray(64)
+        bins.forEach { values[it] = 1f }
+        return Appearance.fromBins(values)
     }
 
     @Test
@@ -80,6 +88,44 @@ class AthleteTrackerTest {
 
         assertTrue(result.frames.first().landmarks.first().x > 0.6f)
         assertTrue(result.info.message.contains("вручную"))
+    }
+
+    @Test
+    fun `appearance keeps identity when athletes cross`() {
+        val red = appearance(0)
+        val blue = appearance(63)
+        val frames = (0 until 14).map { index ->
+            val target = candidate(
+                x = 0.08f + index * 0.035f,
+                y = 0.20f,
+                width = 0.18f,
+                height = 0.45f,
+                appearance = red,
+            )
+            val other = candidate(
+                x = 0.72f - index * 0.035f,
+                y = 0.22f,
+                width = 0.18f,
+                height = 0.45f,
+                appearance = blue,
+            )
+            CandidateFrame(
+                tMs = index * 100L,
+                candidates = if (index % 2 == 0) listOf(target, other) else listOf(other, target),
+            )
+        }
+        val seed = AthleteSeed(
+            tMs = 0L,
+            bbox = BBox(0.08f, 0.20f, 0.26f, 0.65f),
+            appearance = red,
+        )
+
+        val result = AthleteTracker().track(frames, seed)
+
+        // Цель ушла вправо, чужой — влево; после пересечения трек не должен
+        // перескочить на синего.
+        assertTrue(result.frames.last().landmarks.first().x > 0.5f)
+        assertTrue(result.info.message.contains("внешнему виду"))
     }
 
     @Test

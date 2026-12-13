@@ -133,7 +133,8 @@ fun SelectAthleteScreen(
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "Тапните по спортсмену, которого нужно разобрать. Если его не видно — подвиньте ползунок.",
+                "Тапните по спортсмену, которого нужно разобрать. Дальше приложение удерживает его " +
+                    "по внешнему виду и траектории. Если его не видно — подвиньте ползунок.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -221,7 +222,13 @@ fun SelectAthleteScreen(
                 onClick = {
                     val frame = state.frame ?: return@Button
                     val index = state.selectedIndex ?: return@Button
-                    onSelected(AthleteSeed(frame.tMs, frame.candidates[index].bbox))
+                    onSelected(
+                        AthleteSeed(
+                            tMs = frame.tMs,
+                            bbox = frame.candidates[index].bbox,
+                            appearance = frame.candidates[index].appearance,
+                        )
+                    )
                 },
                 enabled = state.frame != null && state.selectedIndex != null,
                 modifier = Modifier
