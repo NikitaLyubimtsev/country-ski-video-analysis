@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -109,6 +112,7 @@ fun ResultScreen(
     var seekTo by remember { mutableLongStateOf(-1L) }
     var showSkeleton by rememberSaveable { mutableStateOf(true) }
     var showReferenceDialog by remember { mutableStateOf(false) }
+    var videoViewRotation by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -174,25 +178,33 @@ fun ResultScreen(
                         } else {
                             16f / 9f
                         }
-                        Box(
+                        val quarterTurn = videoViewRotation == 90 || videoViewRotation == 270
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(ratio)
+                                .aspectRatio(if (quarterTurn) 1f / ratio else ratio)
                                 .clip(RoundedCornerShape(20.dp)),
                         ) {
-                            VideoWithPose(
-                                videoPath = current.videoPath!!,
-                                pose = current.pose,
-                                videoWidth = current.videoWidth,
-                                videoHeight = current.videoHeight,
-                                seekTo = seekTo.takeIf { it >= 0 },
-                                showSkeleton = showSkeleton,
-                                onSeekConsumed = { seekTo = -1L },
-                                highlights = linkHighlights,
+                            val childWidth = if (quarterTurn) maxHeight else maxWidth
+                            val childHeight = if (quarterTurn) maxWidth else maxHeight
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(ratio),
-                            )
+                                    .size(childWidth, childHeight)
+                                    .align(Alignment.Center)
+                                    .graphicsLayer { rotationZ = videoViewRotation.toFloat() },
+                            ) {
+                                VideoWithPose(
+                                    videoPath = current.videoPath!!,
+                                    pose = current.pose,
+                                    videoWidth = current.videoWidth,
+                                    videoHeight = current.videoHeight,
+                                    seekTo = seekTo.takeIf { it >= 0 },
+                                    showSkeleton = showSkeleton,
+                                    onSeekConsumed = { seekTo = -1L },
+                                    highlights = linkHighlights,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -204,6 +216,11 @@ fun ResultScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
+                            TextButton(onClick = {
+                                videoViewRotation = (videoViewRotation + 90) % 360
+                            }) {
+                                Text("Повернуть +90°", color = Lime)
+                            }
                             Switch(
                                 checked = showSkeleton,
                                 onCheckedChange = { showSkeleton = it },

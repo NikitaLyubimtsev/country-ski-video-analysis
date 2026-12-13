@@ -13,8 +13,8 @@ android {
         applicationId = "com.skicoach"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.7.4"
+        versionCode = 13
+        versionName = "0.8.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -85,6 +85,7 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.5.0")
     implementation("androidx.media3:media3-transformer:1.5.0")
+    implementation("androidx.media3:media3-effect:1.5.0")
     implementation("androidx.media3:media3-ui:1.5.0")
 
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
