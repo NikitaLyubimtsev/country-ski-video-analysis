@@ -158,14 +158,27 @@ class MetricsCalculator {
         computed.cycleTimeMs?.let {
             metrics += Metric("cycle", "Длительность цикла", it / 1000f, "с", ideal = "—", good = null)
         }
+        val sideView = view == CameraView.SIDE
         computed.kneeExt?.let {
-            metrics += Metric("knee_ext", "Разгибание ноги", it, "°", ideal = "160–180", good = it >= 160f)
+            metrics += Metric(
+                "knee_ext", if (sideView) "Разгибание ноги" else "Разгибание ноги (справочно)",
+                it, "°", ideal = if (sideView) "160–180" else "—",
+                good = if (sideView) it >= 160f else null,
+            )
         }
         computed.kneeFlex?.let {
-            metrics += Metric("knee_flex", "Сгибание ноги в переносе", it, "°", ideal = "70–110", good = it in 70f..110f)
+            metrics += Metric(
+                "knee_flex", if (sideView) "Сгибание ноги в переносе" else "Сгибание ноги (справочно)",
+                it, "°", ideal = if (sideView) "70–110" else "—",
+                good = if (sideView) it in 70f..110f else null,
+            )
         }
         computed.hipAngle?.let {
-            metrics += Metric("hip_angle", "Угол корпус–бедро", it, "°", ideal = "160–175", good = it >= 160f)
+            metrics += Metric(
+                "hip_angle", if (sideView) "Угол корпус–бедро" else "Угол корпус–бедро (справочно)",
+                it, "°", ideal = if (sideView) "160–175" else "—",
+                good = if (sideView) it >= 160f else null,
+            )
         }
         if (view == CameraView.SIDE) {
             computed.torsoLean?.let {

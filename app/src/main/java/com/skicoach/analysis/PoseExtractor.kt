@@ -270,7 +270,7 @@ class PoseExtractor(
         } finally {
             mpImage.close()
         }
-        return result.landmarks().mapNotNull { pose -> toCandidate(pose) }
+        return deduplicatePoses(result.landmarks().mapNotNull { pose -> toCandidate(pose) })
     }
 
     /**

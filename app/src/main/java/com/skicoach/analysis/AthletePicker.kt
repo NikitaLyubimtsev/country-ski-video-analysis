@@ -170,7 +170,7 @@ class AthletePicker(context: Context) : AutoCloseable {
         } finally {
             mpImage.close()
         }
-        return result.landmarks().mapNotNull { pose -> toCandidate(pose) }
+        return deduplicatePoses(result.landmarks().mapNotNull { pose -> toCandidate(pose) })
     }
 
     private fun scorePoses(poses: List<PoseCandidate>): Float {

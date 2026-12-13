@@ -106,21 +106,23 @@ class BiomechanicsEngine {
             )
         }
 
-        metric(
-            "knee_ext", "Разгибание в толчке", computed.kneeExt, "°", 160f, 175f,
-            scoreInside(computed.kneeExt, 160f, 175f, 15f),
-            "Полное разгибание передаёт усилие в продвижение, а не в подсед",
-        )
-        metric(
-            "hip_angle", "Угол корпус–бедро", computed.hipAngle, "°", 160f, 175f,
-            scoreInside(computed.hipAngle, 160f, 175f, 15f),
-            "Разгибание в тазобедренном суставе в конце толчка",
-        )
-        metric(
-            "knee_flex", "Подтягивание ноги", computed.kneeFlex, "°", 70f, 110f,
-            scoreInside(computed.kneeFlex, 70f, 110f, 25f),
-            "Сгибание колена в переносе: нога должна проходить под телом",
-        )
+        if (view == CameraView.SIDE) {
+            metric(
+                "knee_ext", "Разгибание в толчке", computed.kneeExt, "°", 160f, 175f,
+                scoreInside(computed.kneeExt, 160f, 175f, 15f),
+                "Полное разгибание передаёт усилие в продвижение, а не в подсед",
+            )
+            metric(
+                "hip_angle", "Угол корпус–бедро", computed.hipAngle, "°", 160f, 175f,
+                scoreInside(computed.hipAngle, 160f, 175f, 15f),
+                "Разгибание в тазобедренном суставе в конце толчка",
+            )
+            metric(
+                "knee_flex", "Подтягивание ноги", computed.kneeFlex, "°", 70f, 110f,
+                scoreInside(computed.kneeFlex, 70f, 110f, 25f),
+                "Сгибание колена в переносе: нога должна проходить под телом",
+            )
+        }
         if (view == CameraView.SIDE) {
             metric(
                 "torso", "Наклон корпуса", computed.torsoLean, "°", torsoLow, torsoHigh,
@@ -139,17 +141,21 @@ class BiomechanicsEngine {
             scoreMin(computed.symmetry, 90f, 10f),
             "Разница в разгибании и длительности цикла между сторонами",
         )
-        metric(
-            "push_ms", "Длительность толчка", pushMs, "мс", 180f, 340f,
-            scoreInside(pushMs, 180f, 340f, 160f),
-            "Время от максимального подседа до разгибания",
-        )
+        if (view == CameraView.SIDE) {
+            metric(
+                "push_ms", "Длительность толчка", pushMs, "мс", 180f, 340f,
+                scoreInside(pushMs, 180f, 340f, 160f),
+                "Время от максимального подседа до разгибания",
+            )
+        }
         metric(
             "arm_amp", "Амплитуда рук", computed.armAmplitude, "% роста", armLow, armHigh,
             scoreInside(computed.armAmplitude, armLow, armHigh, 20f),
             "Полная проводка палки от постановки до бедра",
         )
-        if (technique == Technique.CLASSIC_DIAGONAL || technique == Technique.SKATE_V1) {
+        if (view == CameraView.SIDE &&
+            (technique == Technique.CLASSIC_DIAGONAL || technique == Technique.SKATE_V1)
+        ) {
             metric(
                 "plant_lag", "Задержка рук", computed.plantLagMs, "мс", 0f, 250f,
                 scoreMax(abs(computed.plantLagMs ?: 0f), 250f, 250f),
@@ -175,18 +181,31 @@ class BiomechanicsEngine {
             "Темп, с которым выполняется полный цикл",
         )
 
-        val pushScore = weighted(
-            scoreInside(computed.kneeExt, 160f, 175f, 15f) to 0.45f,
-            scoreInside(computed.hipAngle, 160f, 175f, 15f) to 0.35f,
-            scoreInside(pushMs, 180f, 340f, 160f) to 0.20f,
-        ) ?: 50f
+        val pushScore = if (view == CameraView.SIDE) {
+            weighted(
+                scoreInside(computed.kneeExt, 160f, 175f, 15f) to 0.45f,
+                scoreInside(computed.hipAngle, 160f, 175f, 15f) to 0.35f,
+                scoreInside(pushMs, 180f, 340f, 160f) to 0.20f,
+            ) ?: 50f
+        } else {
+            // Спереди/сзади длина шага и разгибание колена проецируются,
+            // поэтому толчок оцениваем через симметрию и ритм.
+            weighted(
+                scoreMin(computed.symmetry, 90f, 10f) to 0.6f,
+                scoreMax(rhythm?.cvPercent, 6f, 6f) to 0.4f,
+            ) ?: 50f
+        }
 
         val armScore = weighted(
             scoreInside(computed.armAmplitude, armLow, armHigh, 20f) to 0.5f,
-            if (doublePole || technique == Technique.SKATE_V2) {
-                scoreMax(computed.poleSyncMs ?: 0f, 80f, 80f) to 0.2f
+            if (view == CameraView.SIDE) {
+                if (doublePole || technique == Technique.SKATE_V2) {
+                    scoreMax(computed.poleSyncMs ?: 0f, 80f, 80f) to 0.2f
+                } else {
+                    scoreMax(abs(computed.plantLagMs ?: 0f), 250f, 250f) to 0.2f
+                }
             } else {
-                scoreMax(abs(computed.plantLagMs ?: 0f), 250f, 250f) to 0.2f
+                scoreInside(computed.armAmplitude, armLow, armHigh, 30f) to 0.2f
             },
             scoreInside(computed.armAmplitude, armLow, armHigh, 30f) to 0.3f,
         ) ?: 50f
@@ -268,6 +287,9 @@ class BiomechanicsEngine {
 
         val notes = buildList {
             add("Оценка по 2D-скелету с одной камеры; эталонный ракурс — строго сбоку.")
+            if (view != CameraView.SIDE) {
+                add("Фронтальная съёмка с места: масштаб спортсмена меняется по мере приближения, углы ног — справочно; акцент на симметрию, ось корпуса и ритм.")
+            }
             if (confidence < 0.65f) add("Часть кадров без позы — показатели могут быть смещены.")
             if (doublePole) add("В дабл-полинге основная работа оценивается по корпусу и палкам.")
             if (technique == Technique.CLASSIC_DIAGONAL) add("Для классики критичны полное разгибание ноги и синхронность рук.")

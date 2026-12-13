@@ -34,7 +34,9 @@ class LocalCoach(private val calculator: MetricsCalculator = MetricsCalculator()
         val positives = mutableListOf<Finding>()
 
         analyzeCadence(technique, computed, findings)
-        analyzeLegs(technique, computed, findings, positives)
+        if (view == CameraView.SIDE) {
+            analyzeLegs(technique, computed, findings, positives)
+        }
         if (view == CameraView.SIDE) {
             analyzeTorso(technique, computed, findings, positives)
         } else {
