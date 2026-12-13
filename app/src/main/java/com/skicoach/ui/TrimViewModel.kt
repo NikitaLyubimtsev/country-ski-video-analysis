@@ -148,6 +148,34 @@ class TrimViewModel(
         startLossless(start, end, output)
     }
 
+    private fun startFrameNormalizer(
+        start: Long,
+        end: Long,
+        output: File,
+        rotation: Int,
+    ) {
+        viewModelScope.launch {
+            val ok = FrameNormalizer.normalize(
+                source = File(sourcePath),
+                output = output,
+                startMs = start,
+                endMs = end,
+                rotationDegrees = rotation,
+            ) { progress ->
+                _state.update { it.copy(progress = progress.coerceIn(0f, 0.99f)) }
+            }
+            if (ok) {
+                _state.update {
+                    it.copy(trimming = false, progress = 1f, outputPath = output.absolutePath)
+                }
+            } else {
+                Log.w("TrimVM", "frame normalizer failed, fallback lossless")
+                runCatching { output.delete() }
+                startLossless(start, end, output)
+            }
+        }
+    }
+
     private fun startLossless(start: Long, end: Long, output: File) {
         viewModelScope.launch {
             val lossless = withContext(Dispatchers.IO) {
