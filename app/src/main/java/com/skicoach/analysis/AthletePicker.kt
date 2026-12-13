@@ -13,6 +13,7 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker.PoseLandmarkerOptions
 import com.skicoach.data.Landmark
+import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -62,8 +63,10 @@ class AthletePicker(context: Context) : AutoCloseable {
                 retriever.release()
                 return false
             }
-            rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+            val metadataRotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull() ?: 0
+            val tkhdRotation = Mp4Rotation.displayRotation(File(videoPath))
+            rotation = if (tkhdRotation != 0) tkhdRotation else metadataRotation
             rawWidth = width
             rawHeight = height
             durationMs = duration

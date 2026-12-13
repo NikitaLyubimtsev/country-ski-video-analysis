@@ -6,6 +6,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.util.Log
+import com.skicoach.analysis.Mp4Rotation
 import java.io.File
 import java.nio.ByteBuffer
 
@@ -28,14 +29,17 @@ object LosslessTrimmer {
         output: File,
         startMs: Long,
         endMs: Long,
+        rotationAdjustment: Int = 0,
     ): Boolean {
         if (!source.exists() || endMs <= startMs) return false
-        if (trimInternal(source, output, startMs, endMs, includeAudio = true)) return true
+        if (trimInternal(source, output, startMs, endMs, includeAudio = true, rotationAdjustment)) {
+            return true
+        }
         // Часть телефонов пишет аудио в кодеке, который MediaMuxer не принимает.
         // Для анализа звук не нужен — повторяем без звуковой дорожки, чтобы
         // не уходить в перекодирующий Transformer и не терять ориентацию.
         Log.w("LosslessTrim", "retry without audio")
-        return trimInternal(source, output, startMs, endMs, includeAudio = false)
+        return trimInternal(source, output, startMs, endMs, includeAudio = false, rotationAdjustment)
     }
 
     /**
@@ -43,9 +47,13 @@ object LosslessTrimmer {
      * Нужен только для запасного пути через Transformer: если перекодировщик
      * потерял rotation, возвращаем его без повторного кодирования.
      */
-    fun normalizeOrientation(source: File, target: File): Boolean {
+    fun normalizeOrientation(
+        source: File,
+        target: File,
+        rotationAdjustment: Int = 0,
+    ): Boolean {
         return try {
-            val sourceRotation = readRotation(source)
+            val sourceRotation = normalizeDegrees(readRotation(source) + rotationAdjustment)
             val targetRotation = readRotation(target)
             val sourceSize = readSize(source)
             val targetSize = readSize(target)
@@ -81,6 +89,7 @@ object LosslessTrimmer {
         startMs: Long,
         endMs: Long,
         includeAudio: Boolean,
+        rotationAdjustment: Int,
     ): Boolean {
         var extractor: MediaExtractor? = null
         var muxer: MediaMuxer? = null
@@ -107,7 +116,7 @@ object LosslessTrimmer {
             val actualStartUs = extractor.sampleTime
             if (actualStartUs < 0L || actualStartUs > endUs) return false
 
-            val rotation = readRotation(source)
+            val rotation = normalizeDegrees(readRotation(source) + rotationAdjustment)
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val videoOut = muxer.addTrack(extractor.getTrackFormat(videoTrack))
             val audioOut = if (audioTrack >= 0) {
@@ -119,7 +128,10 @@ object LosslessTrimmer {
             muxer.start()
             muxerStarted = true
 
-            val buffer = ByteBuffer.allocateDirect(16 * 1024 * 1024)
+            // Ключевой кадр 4K/120fps может быть больше 16 МБ.
+            val buffer = ByteBuffer.allocateDirect(
+                maxOf(32 * 1024 * 1024, maxInputSize(extractor, videoTrack) * 2)
+            )
             val info = MediaCodec.BufferInfo()
             var videoSamples = 0
 
@@ -183,7 +195,7 @@ object LosslessTrimmer {
             muxer.start()
             started = true
 
-            val buffer = ByteBuffer.allocateDirect(16 * 1024 * 1024)
+            val buffer = ByteBuffer.allocateDirect(32 * 1024 * 1024)
             val info = MediaCodec.BufferInfo()
             while (true) {
                 val size = extractor.readSampleData(buffer, 0)
@@ -207,6 +219,11 @@ object LosslessTrimmer {
     }
 
     private fun readRotation(file: File): Int {
+        // Матрица tkhd — источник истины. MediaMetadataRetriever на OnePlus
+        // для HEVC+Dolby Vision может вернуть 90 вместо реальных 270.
+        val fromTkhd = Mp4Rotation.displayRotation(file)
+        if (fromTkhd != 0) return fromTkhd
+
         val retriever = MediaMetadataRetriever()
         val fromRetriever = try {
             retriever.setDataSource(file.absolutePath)
@@ -217,12 +234,12 @@ object LosslessTrimmer {
         } finally {
             runCatching { retriever.release() }
         }
-        if (fromRetriever != 0) return fromRetriever
+        if (fromRetriever != 0) return normalizeDegrees(fromRetriever)
 
         // На части контейнеров поворот лежит в матрице трека, а не в
         // отдельном теге, который отдаёт MediaMetadataRetriever.
         var extractor: MediaExtractor? = null
-        return try {
+        val fromExtractor = try {
             extractor = MediaExtractor().apply { setDataSource(file.absolutePath) }
             var rotation = 0
             for (index in 0 until extractor.trackCount) {
@@ -232,12 +249,29 @@ object LosslessTrimmer {
                     rotation = format.getInteger("rotation-degrees")
                 }
             }
-            rotation
+            normalizeDegrees(rotation)
         } catch (e: Exception) {
             0
         } finally {
             runCatching { extractor?.release() }
         }
+        return fromExtractor
+    }
+
+    private fun normalizeDegrees(value: Int): Int {
+        val normalized = value % 360
+        return if (normalized < 0) normalized + 360 else normalized
+    }
+
+    private fun maxInputSize(extractor: MediaExtractor, track: Int): Int {
+        return runCatching {
+            val format = extractor.getTrackFormat(track)
+            if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+            } else {
+                0
+            }
+        }.getOrDefault(0)
     }
 
     private fun readSize(file: File): Pair<Int, Int>? {

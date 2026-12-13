@@ -12,6 +12,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.skicoach.AppContainer
+import com.skicoach.analysis.Mp4Rotation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -32,6 +33,8 @@ data class TrimState(
     val progress: Float = 0f,
     val error: String? = null,
     val outputPath: String? = null,
+    /** Ручная поправка ориентации, если автоматика ошиблась. */
+    val rotationAdjustment: Int = 0,
 )
 
 /**
@@ -58,11 +61,27 @@ class TrimViewModel(
                 }
                 return@launch
             }
+            val metadataRotation = withContext(Dispatchers.IO) { readMetadataRotation(sourcePath) }
+            val tkhdRotation = withContext(Dispatchers.IO) {
+                Mp4Rotation.displayRotation(File(sourcePath))
+            }
+            Log.d("Rotation", "metadata=$metadataRotation tkhd=$tkhdRotation file=$sourcePath")
+            // PlayerView уже применяет metadata (например, 90), а правильная
+            // ориентация из tkhd может отличаться на 180. Компенсируем это
+            // только для превью; выходное видео получает tkhd-ориентацию.
+            val autoPreviewAdjustment = if (
+                metadataRotation != 0 && tkhdRotation != 0 && metadataRotation != tkhdRotation
+            ) {
+                (tkhdRotation - metadataRotation + 360) % 360
+            } else {
+                0
+            }
             _state.update {
                 it.copy(
                     durationMs = duration,
                     startMs = 0L,
                     endMs = minOf(duration, MAX_SPAN_MS),
+                    rotationAdjustment = autoPreviewAdjustment,
                 )
             }
         }
@@ -91,6 +110,15 @@ class TrimViewModel(
         _state.update { it.copy(startMs = start, endMs = end, error = null) }
     }
 
+    fun rotateBy90() {
+        _state.update {
+            it.copy(
+                rotationAdjustment = (it.rotationAdjustment + 90) % 360,
+                error = null,
+            )
+        }
+    }
+
     fun trim() {
         val state = _state.value
         if (state.trimming || state.durationMs <= 0L) return
@@ -110,7 +138,13 @@ class TrimViewModel(
         _state.update { it.copy(trimming = true, progress = 0.05f, error = null) }
         viewModelScope.launch {
             val lossless = withContext(Dispatchers.IO) {
-                LosslessTrimmer.trim(File(sourcePath), output, start, end)
+                LosslessTrimmer.trim(
+                    File(sourcePath),
+                    output,
+                    start,
+                    end,
+                    rotationAdjustment = 0,
+                )
             }
             Log.d("TrimVM", "lossless=$lossless start=$start end=$end")
             if (lossless) {
@@ -143,7 +177,11 @@ class TrimViewModel(
                     // ориентацию исходника без повторного кодирования.
                     viewModelScope.launch {
                         withContext(Dispatchers.IO) {
-                            LosslessTrimmer.normalizeOrientation(File(sourcePath), output)
+                            LosslessTrimmer.normalizeOrientation(
+                                File(sourcePath),
+                                output,
+                                0,
+                            )
                         }
                         _state.update {
                             it.copy(trimming = false, progress = 1f, outputPath = output.absolutePath)
@@ -196,6 +234,19 @@ class TrimViewModel(
         runCatching { transformer?.cancel() }
         progressJob?.cancel()
         super.onCleared()
+    }
+
+    private fun readMetadataRotation(path: String): Int {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(path)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+        } catch (e: Exception) {
+            0
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     private fun readDuration(path: String): Long {

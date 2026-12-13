@@ -1,10 +1,15 @@
 package com.skicoach.ui
 
 import android.net.Uri
+import android.util.Log
 import android.view.LayoutInflater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,16 +37,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.skicoach.R
@@ -67,6 +77,7 @@ fun TrimScreen(
     val viewModel = appViewModel(key = "trim-$videoPath") { TrimViewModel(it, videoPath) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var unappliedRotation by remember { mutableIntStateOf(0) }
 
     val exoPlayer = remember(videoPath) {
         ExoPlayer.Builder(context).build().apply {
@@ -77,6 +88,28 @@ fun TrimScreen(
     }
     DisposableEffect(exoPlayer) {
         onDispose { exoPlayer.release() }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                unappliedRotation = videoSize.unappliedRotationDegrees
+                Log.i(
+                    "Rotation",
+                    "player video=${videoSize.width}x${videoSize.height} " +
+                        "unapplied=${videoSize.unappliedRotationDegrees}",
+                )
+            }
+        }
+        exoPlayer.addListener(listener)
+        val current = exoPlayer.videoSize
+        unappliedRotation = current.unappliedRotationDegrees
+        Log.i(
+            "Rotation",
+            "current video=${current.width}x${current.height} " +
+                "unapplied=${current.unappliedRotationDegrees}",
+        )
+        onDispose { exoPlayer.removeListener(listener) }
     }
 
     LaunchedEffect(state.outputPath) {
@@ -141,16 +174,29 @@ fun TrimScreen(
                         .background(Color.Black),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            LayoutInflater.from(ctx).inflate(R.layout.view_player, null) as PlayerView
-                        },
-                        update = { playerView ->
-                            playerView.player = exoPlayer
-                            playerView.useController = true
-                        },
+                    BoxWithConstraints(
                         modifier = Modifier.fillMaxSize(),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val effectiveRotation = (unappliedRotation + state.rotationAdjustment) % 360
+                        val quarterTurn = effectiveRotation == 90 || effectiveRotation == 270
+                        val viewWidth = if (quarterTurn) maxHeight else maxWidth
+                        val viewHeight = if (quarterTurn) maxWidth else maxHeight
+                        AndroidView(
+                            factory = { ctx ->
+                                LayoutInflater.from(ctx).inflate(R.layout.view_player, null) as PlayerView
+                            },
+                            update = { playerView ->
+                                playerView.player = exoPlayer
+                                playerView.useController = true
+                            },
+                            modifier = Modifier
+                                .size(viewWidth, viewHeight)
+                                .graphicsLayer {
+                                    rotationZ = effectiveRotation.toFloat()
+                                },
+                        )
+                    }
                     if (state.durationMs <= 0L && state.error == null) {
                         CircularProgressIndicator(color = Lime)
                     }
@@ -185,6 +231,23 @@ fun TrimScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "Если видео повёрнуто — поправьте ориентацию:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                        )
+                        TextButton(onClick = { viewModel.rotateBy90() }) {
+                            Text(
+                                "Поворот +90° (сейчас ${(unappliedRotation + state.rotationAdjustment) % 360}°)",
+                                color = Lime,
+                            )
+                        }
+                    }
                 }
 
                 state.error?.let { message ->
