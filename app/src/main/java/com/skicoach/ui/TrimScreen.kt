@@ -237,13 +237,13 @@ fun TrimScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            "Если видео повёрнуто — поправьте ориентацию:",
+                            "Если превью повёрнуто — поправьте его:",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted,
                         )
                         TextButton(onClick = { viewModel.rotateBy90() }) {
                             Text(
-                                "Поворот +90° (сейчас ${(unappliedRotation + state.rotationAdjustment) % 360}°)",
+                                "Повернуть превью +90° (сейчас ${(unappliedRotation + state.rotationAdjustment) % 360}°)",
                                 color = Lime,
                             )
                         }
