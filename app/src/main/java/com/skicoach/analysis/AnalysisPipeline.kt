@@ -1,6 +1,7 @@
 package com.skicoach.analysis
 
 import android.content.Context
+import com.skicoach.data.ActivityContext
 import com.skicoach.data.CameraView
 import com.skicoach.data.ChatSettings
 import com.skicoach.data.Session
@@ -39,6 +40,7 @@ class AnalysisPipeline(
         view: CameraView = CameraView.SIDE,
         settings: ChatSettings,
         seed: AthleteSeed? = null,
+        activity: ActivityContext = ActivityContext(),
         onProgress: (Progress) -> Unit,
     ): Session {
         onProgress(Progress(Stage.PREPARING, 0.02f))
@@ -67,7 +69,7 @@ class AnalysisPipeline(
         )
 
         onProgress(Progress(Stage.COACH, 0.84f))
-        val localResult = LocalCoach().analyze(technique, computed, view)
+        val localResult = LocalCoach().analyze(technique, computed, view, activity)
         val biomech = BiomechanicsEngine().fromFrames(
             frames = extraction.frames,
             width = extraction.width,
@@ -83,7 +85,8 @@ class AnalysisPipeline(
         var summary = localResult.summary
         var score = localResult.score
         var source = "local"
-        var note = ""
+        var note = ContextCoach.note(activity, view)
+        if (note.isNotBlank()) note += " "
         if (extraction.tracking.coverage < 0.35f) {
             note = "Спортсмен виден примерно на ${(extraction.tracking.coverage * 100).toInt()}% кадров — " +
                 "часть метрик может быть неточной. Обрежьте видео до эпизода, где он ближе к камере. "
@@ -105,6 +108,7 @@ class AnalysisPipeline(
                     durationMs = extraction.durationMs,
                     videoPath = videoPath,
                     pushTimes = phases.legEvents.map { it.tMs },
+                    activity = activity,
                 )
                 findings = aiResult.findings
                 summary = aiResult.summary
@@ -141,6 +145,7 @@ class AnalysisPipeline(
             pushEvents = phases.legEvents.map { it.tMs },
             aiUsage = aiUsage,
             aiReport = aiReport,
+            activity = activity,
         )
         sessionStore.save(session)
         onProgress(Progress(Stage.DONE, 1f))

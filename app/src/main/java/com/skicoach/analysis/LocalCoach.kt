@@ -1,5 +1,6 @@
 package com.skicoach.analysis
 
+import com.skicoach.data.ActivityContext
 import com.skicoach.data.CameraView
 import com.skicoach.data.Finding
 import com.skicoach.data.Metric
@@ -29,6 +30,7 @@ class LocalCoach(private val calculator: MetricsCalculator = MetricsCalculator()
         technique: Technique,
         computed: MetricsCalculator.Computed,
         view: CameraView = CameraView.SIDE,
+        activity: ActivityContext = ActivityContext(),
     ): AnalysisResult {
         val findings = mutableListOf<Finding>()
         val positives = mutableListOf<Finding>()
@@ -57,7 +59,8 @@ class LocalCoach(private val calculator: MetricsCalculator = MetricsCalculator()
             analyzePoleSync(computed, findings)
         }
 
-        val ordered = findings.sortedWith(
+        val contextual = ContextCoach.filterFindings(findings, activity)
+        val ordered = contextual.sortedWith(
             compareBy<Finding> { severityRank(it.severity) }.thenBy { it.tMs ?: Long.MAX_VALUE }
         ) + positives.take(2)
 

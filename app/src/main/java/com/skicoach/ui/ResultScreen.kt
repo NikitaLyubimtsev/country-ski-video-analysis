@@ -73,6 +73,7 @@ import com.skicoach.analysis.DeepSeekPricing
 import com.skicoach.analysis.ReferenceProfiles
 import com.skicoach.analysis.TechniqueHighlights
 import com.skicoach.data.AiMode
+import com.skicoach.data.ActivityContext
 import com.skicoach.data.AiUsage
 import com.skicoach.data.Finding
 import com.skicoach.data.Session
@@ -169,6 +170,8 @@ fun ResultScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            item { ActivitySummaryCard(current.activity) }
+
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val hasVideo = current.videoPath?.let { File(it).exists() } == true
@@ -718,4 +721,33 @@ private fun buildShareText(session: Session): String = buildString {
         appendLine()
     }
     appendLine("Разбор построен по видео, это не медицинское заключение.")
+}
+
+
+@Composable
+private fun ActivitySummaryCard(activity: ActivityContext) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardBg, contentColor = MaterialTheme.colorScheme.onSurface),
+        shape = RoundedCornerShape(18.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(activity.shortLabel, style = MaterialTheme.typography.titleSmall, color = Lime)
+            if (activity.heightCm != null || activity.weightKg != null) {
+                val bmi = activity.bmi?.let { " · ИМТ ${"%.1f".format(it)}" }.orEmpty()
+                Text(
+                    listOfNotNull(
+                        activity.heightCm?.let { "рост $it см" },
+                        activity.weightKg?.let { "вес ${it.toInt()} кг" },
+                    ).joinToString(" · ") + bmi,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "Контекст влияет на нормы: на подъёме выше частота, на спуске ниже; фронтальные углы ног — справочно.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+            )
+        }
+    }
 }

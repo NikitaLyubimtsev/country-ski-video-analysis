@@ -101,6 +101,7 @@ fun SkiCoachNavHost() {
                 onOpenSession = { id -> navController.navigate("result/$id") },
                 onOpenHistory = { navController.navigate("history") },
                 onOpenSettings = { navController.navigate("settings") },
+                onOpenAthletes = { navController.navigate("athletes") },
             )
         }
 
@@ -299,7 +300,18 @@ fun SkiCoachNavHost() {
         }
 
         composable("settings") {
-            SettingsScreen(onBack = { navController.popBackStack() })
+            SettingsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenKnowledge = { navController.navigate("knowledge") },
+            )
+        }
+
+        composable("athletes") {
+            AthleteProfilesScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable("knowledge") {
+            KnowledgeScreen(onBack = { navController.popBackStack() })
         }
     }
 }

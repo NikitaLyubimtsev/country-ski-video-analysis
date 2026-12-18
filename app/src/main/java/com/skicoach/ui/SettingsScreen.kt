@@ -82,7 +82,7 @@ private const val TOP_UP_URL = "https://platform.deepseek.com/top_up"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenKnowledge: () -> Unit = {}) {
     val viewModel = appViewModel { SettingsViewModel(it) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val balance by viewModel.balance.collectAsStateWithLifecycle()
@@ -437,8 +437,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    androidx.compose.material3.TextButton(onClick = onOpenKnowledge) {
+                        Text("Научная база: исследования и что они меняют →", color = com.skicoach.ui.theme.Lime)
+                    }
                     Text(
-                        "Версия 0.9.1 · MVP. Разбор — подсказка для тренировок, " +
+                        "Версия 0.10.0 · MVP. Разбор — подсказка для тренировок, " +
                             "не медицинское заключение.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,

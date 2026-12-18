@@ -252,6 +252,8 @@ data class Session(
     val aiReport: String? = null,
     /** Ракурс съёмки (сбоку/спереди/сзади). */
     val view: CameraView = CameraView.SIDE,
+    /** Тип занятия, рельеф, склон и спортсмен на момент разбора. */
+    val activity: ActivityContext = ActivityContext(),
 )
 
 @Serializable
@@ -265,6 +267,8 @@ data class SessionMeta(
     val topFinding: String,
     val hasVideo: Boolean,
     val source: String,
+    val athleteName: String = "",
+    val sessionType: SessionType = SessionType.TRAINING,
 ) {
     companion object {
         fun from(session: Session): SessionMeta = SessionMeta(
@@ -283,4 +287,76 @@ data class SessionMeta(
             source = session.source,
         )
     }
+}
+
+/** Профиль спортсмена. Хранится локально. */
+@Serializable
+data class AthleteProfile(
+    val id: String,
+    val name: String,
+    val heightCm: Int? = null,
+    val weightKg: Float? = null,
+    val disciplineNote: String = "",
+    val createdAt: Long = 0L,
+) {
+    val bmi: Float?
+        get() {
+            val h = heightCm?.takeIf { it in 100..250 } ?: return null
+            val w = weightKg?.takeIf { it in 25f..250f } ?: return null
+            val meters = h / 100f
+            return w / (meters * meters)
+        }
+}
+
+@Serializable
+enum class SessionType(val label: String) {
+    RACE("Гонка"),
+    TRAINING("Тренировка"),
+    DRILL("Отработка упражнения"),
+}
+
+@Serializable
+enum class TerrainType(val label: String) {
+    FLAT("Прямая"),
+    UPHILL("Подъём"),
+    DOWNHILL("Спуск"),
+}
+
+@Serializable
+enum class SlopeSteepness(val label: String) {
+    SMALL("Небольшая"),
+    MEDIUM("Средняя"),
+    LARGE("Большая"),
+}
+
+/**
+ * Контекст, в котором снят фрагмент. Влияет не на пиксели, а на интерпретацию:
+ * на подъёме нормальная частота выше, на спуске — ниже, на отработке
+ * упражнения оценка условна.
+ */
+@Serializable
+data class ActivityContext(
+    val sessionType: SessionType = SessionType.TRAINING,
+    val terrain: TerrainType = TerrainType.FLAT,
+    val slope: SlopeSteepness = SlopeSteepness.SMALL,
+    val athleteId: String? = null,
+    val athleteName: String = "",
+    val heightCm: Int? = null,
+    val weightKg: Float? = null,
+) {
+    val bmi: Float?
+        get() {
+            val h = heightCm?.takeIf { it in 100..250 } ?: return null
+            val w = weightKg?.takeIf { it in 25f..250f } ?: return null
+            val meters = h / 100f
+            return w / (meters * meters)
+        }
+
+    val shortLabel: String
+        get() = listOfNotNull(
+            sessionType.label,
+            terrain.label,
+            slope.label.takeIf { terrain != TerrainType.FLAT },
+            athleteName.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
 }

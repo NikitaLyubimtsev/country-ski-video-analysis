@@ -9,6 +9,7 @@ import android.util.Base64
 import com.skicoach.data.AiMode
 import com.skicoach.data.AiUsage
 import com.skicoach.data.BiomechProfile
+import com.skicoach.data.ActivityContext
 import com.skicoach.data.CameraView
 import com.skicoach.data.ChatSettings
 import com.skicoach.data.Finding
@@ -66,13 +67,14 @@ class DeepSeekCoach(
         durationMs: Long,
         videoPath: String,
         pushTimes: List<Long>,
+        activity: ActivityContext = ActivityContext(),
     ): AiCoachResult = withContext(Dispatchers.IO) {
         if (settings.apiKey.isBlank()) throw DeepSeekException("Не задан API-ключ DeepSeek.")
         val mode = settings.aiMode
         val timestamps = pickTimestamps(mode, durationMs, computed, pushTimes)
         val images = extractFrames(videoPath, timestamps)
 
-        val body = buildRequest(settings, mode, technique, view, computed, metrics, biomech, durationMs, timestamps, images)
+        val body = buildRequest(settings, mode, technique, view, computed, metrics, biomech, durationMs, timestamps, images, activity)
         val responseText = executeWithRetry(body, settings.apiKey)
         val root = runCatching { JSONObject(responseText) }
             .getOrElse { throw DeepSeekException("DeepSeek вернул не-JSON ответ.") }
@@ -193,13 +195,14 @@ class DeepSeekCoach(
         durationMs: Long,
         timestamps: List<Long>,
         images: List<String>,
+        activity: ActivityContext,
     ): JSONObject {
         val deep = mode == AiMode.DEEP
         val userParts = JSONArray().apply {
             put(
                 JSONObject().put("type", "text").put(
                     "text",
-                    buildPrompt(mode, technique, view, metrics, biomech, durationMs, timestamps),
+                    buildPrompt(mode, technique, view, metrics, biomech, durationMs, timestamps, activity),
                 )
             )
             images.forEach { base64 ->
@@ -248,6 +251,7 @@ class DeepSeekCoach(
         biomech: BiomechProfile?,
         durationMs: Long,
         timestamps: List<Long>,
+        activity: ActivityContext,
     ): String {
         val metricsText = metrics.joinToString("\n") { metric ->
             val value = String.format(Locale.US, "%.1f", metric.value)
@@ -267,6 +271,9 @@ class DeepSeekCoach(
 
         return buildString {
             appendLine("Техника: ${technique.label}. Ракурс: ${view.label.lowercase()}. Длительность: ${durationMs / 1000f} с.")
+            if (activity.athleteName.isNotBlank()) appendLine("Спортсмен: ${activity.athleteName}.")
+            appendLine("Тип занятия: ${activity.sessionType.label}. Рельеф: ${activity.terrain.label}, крутизна: ${activity.slope.label.lowercase()}.")
+            appendLine("Учитывай контекст: на подъёме высокая частота — норма, на спуске низкая — норма; отработка упражнения — не соревновательная оценка.")
             if (view != CameraView.SIDE) {
                 appendLine("Важно: при ракурсе ${view.label.lowercase()} не оценивай наклон корпуса вперёд; " +
                     "основной акцент — симметрия, ось корпуса и работа рук.")

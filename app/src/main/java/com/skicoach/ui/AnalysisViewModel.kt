@@ -61,6 +61,7 @@ class AnalysisViewModel(
                     view = view,
                     settings = settings,
                     seed = seed,
+                    activity = container.contextStore.context.value,
                 ) { progress ->
                     _state.update {
                         it.copy(progress = progress.fraction, stage = progress.stage.title)

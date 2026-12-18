@@ -63,6 +63,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skicoach.SkiCoachApp
 import com.skicoach.data.CameraView
+import com.skicoach.data.SessionType
+import com.skicoach.data.SlopeSteepness
+import com.skicoach.data.TerrainType
 import com.skicoach.data.SessionMeta
 import com.skicoach.data.Technique
 import com.skicoach.ui.components.SectionTitle
@@ -75,6 +78,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
@@ -85,9 +89,12 @@ fun HomeScreen(
     onOpenSession: (String) -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAthletes: () -> Unit,
 ) {
     val viewModel = appViewModel { HomeViewModel(it) }
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val activity by viewModel.activity.collectAsStateWithLifecycle()
+    val athletes by viewModel.athletes.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     var technique by rememberSaveable { mutableStateOf(Technique.CLASSIC_DIAGONAL) }
     var selectedViews by remember { mutableStateOf(listOf(CameraView.SIDE)) }
@@ -175,6 +182,103 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Спортсмен и условия", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = activity.athleteId == null,
+                            onClick = { viewModel.selectAthlete(null) },
+                            label = { Text("Без профиля") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Lime.copy(alpha = 0.18f),
+                                selectedLabelColor = Lime,
+                                containerColor = CardBg,
+                            ),
+                        )
+                        athletes.forEach { athlete ->
+                            FilterChip(
+                                selected = activity.athleteId == athlete.id,
+                                onClick = { viewModel.selectAthlete(athlete) },
+                                label = { Text(athlete.name) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Lime.copy(alpha = 0.18f),
+                                    selectedLabelColor = Lime,
+                                    containerColor = CardBg,
+                                ),
+                            )
+                        }
+                    }
+                    if (activity.athleteName.isNotBlank()) {
+                        val parts = buildList {
+                            activity.heightCm?.let { add("рост $it см") }
+                            activity.weightKg?.let { add("вес ${it.roundToInt()} кг") }
+                            activity.bmi?.let { add("ИМТ ${"%.1f".format(it)}") }
+                        }
+                        Text(
+                            if (parts.isEmpty()) "Профиль без роста и веса" else parts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = onOpenAthletes) { Text("Профили спортсменов →", color = Lime) }
+
+                    Text("Тип занятия", style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SessionType.entries.forEach { type ->
+                            FilterChip(
+                                selected = activity.sessionType == type,
+                                onClick = { viewModel.setSessionType(type) },
+                                label = { Text(type.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Lime.copy(alpha = 0.18f),
+                                    selectedLabelColor = Lime,
+                                    containerColor = CardBg,
+                                ),
+                            )
+                        }
+                    }
+                    Text("Рельеф", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TerrainType.entries.forEach { terrain ->
+                            FilterChip(
+                                selected = activity.terrain == terrain,
+                                onClick = { viewModel.setTerrain(terrain) },
+                                label = { Text(terrain.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Lime.copy(alpha = 0.18f),
+                                    selectedLabelColor = Lime,
+                                    containerColor = CardBg,
+                                ),
+                            )
+                        }
+                    }
+                    if (activity.terrain != TerrainType.FLAT) {
+                        Text("Крутизна", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SlopeSteepness.entries.forEach { slope ->
+                                FilterChip(
+                                    selected = activity.slope == slope,
+                                    onClick = { viewModel.setSlope(slope) },
+                                    label = { Text(slope.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Lime.copy(alpha = 0.18f),
+                                        selectedLabelColor = Lime,
+                                        containerColor = CardBg,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

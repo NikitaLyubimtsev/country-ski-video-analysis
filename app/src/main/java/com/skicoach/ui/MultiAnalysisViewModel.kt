@@ -62,6 +62,7 @@ class MultiAnalysisViewModel(
                         view = view,
                         settings = settings,
                         seed = capture.seed,
+                        activity = container.contextStore.context.value,
                     ) { progress ->
                         _state.update {
                             it.copy(
