@@ -105,6 +105,7 @@ class AthleteTracker(
         var velocityY: Float = 0f,
         val points: MutableMap<Int, List<Landmark>> = mutableMapOf(),
         val boxes: MutableMap<Int, BBox> = mutableMapOf(),
+        val appearances: MutableMap<Int, Appearance?> = mutableMapOf(),
     ) {
         fun predictedBox(frameIndex: Int): BBox {
             val dt = (frameIndex - lastIndex).coerceAtLeast(1)
@@ -171,6 +172,7 @@ class AthleteTracker(
                 track.visibilitySum += candidate.visibility
                 track.points[index] = candidate.landmarks
                 track.boxes[index] = candidate.bbox
+                track.appearances[index] = candidate.appearance
                 usedCandidates += candidateIndex
                 updatedTracks += track.id
             }
@@ -188,6 +190,7 @@ class AthleteTracker(
                     appearance = candidate.appearance,
                     points = mutableMapOf(index to candidate.landmarks),
                     boxes = mutableMapOf(index to candidate.bbox),
+                    appearances = mutableMapOf(index to candidate.appearance),
                 )
             }
         }
@@ -207,10 +210,14 @@ class AthleteTracker(
         val automatic = tracks.maxByOrNull { score(it, frames.size) }!!
         val seedTrack = if (seed != null) findSeedTrack(tracks, frames, seed) else null
         val best = seedTrack ?: automatic
-        val coverage = best.count.toFloat() / frames.size.coerceAtLeast(1)
+        // При ручном выборе не даём одной траектории перескакивать на соседнего
+        // лыжника: если скачок центра слишком большой, а внешний вид не совпал,
+        // кадр пропускаем (потом он может восстановиться интерполяцией).
+        val rawPoints = if (seedTrack != null) removeSeedJumps(best, seed) else best.points
+        val coverage = rawPoints.size.toFloat() / frames.size.coerceAtLeast(1)
         // Короткие пропуски (до 5 кадров) линейно восстанавливаем: это сохраняет
         // непрерывность метрик, когда лыжник на секунду ушёл за спину/дерево.
-        val points = interpolateShortGaps(best.points, frames.size)
+        val points = interpolateShortGaps(rawPoints, frames.size)
         val filled = frames.mapIndexed { index, frame ->
             PoseFrame(frame.tMs, points[index] ?: emptyList())
         }
@@ -276,6 +283,42 @@ class AthleteTracker(
             right = visible.maxOf { it.x },
             bottom = visible.maxOf { it.y },
         )
+    }
+
+    private fun removeSeedJumps(
+        track: Track,
+        seed: AthleteSeed?,
+    ): Map<Int, List<Landmark>> {
+        val kept = LinkedHashMap<Int, List<Landmark>>()
+        var previousIndex: Int? = null
+        track.points.keys.sorted().forEach { index ->
+            val point = track.points[index] ?: return@forEach
+            val box = track.boxes[index] ?: return@forEach
+            val prev = previousIndex
+            if (prev == null) {
+                kept[index] = point
+                previousIndex = index
+                return@forEach
+            }
+            val prevBox = track.boxes[prev] ?: return@forEach
+            val gap = index - prev
+            val distance = prevBox.centerDistance(box)
+            val height = maxOf(prevBox.height, box.height).coerceAtLeast(0.05f)
+            val appearance = seed?.appearance?.similarity(track.appearances[index])
+                ?: track.appearances[prev]?.similarity(track.appearances[index])
+                ?: 0.5f
+            val allowed = if (gap <= 2) {
+                maxOf(0.10f, 0.45f * height)
+            } else {
+                maxOf(0.18f, 0.8f * height) + 0.02f * gap
+            }
+            if (distance > allowed && appearance < 0.62f) {
+                return@forEach
+            }
+            kept[index] = point
+            previousIndex = index
+        }
+        return kept
     }
 
     private fun interpolateShortGaps(

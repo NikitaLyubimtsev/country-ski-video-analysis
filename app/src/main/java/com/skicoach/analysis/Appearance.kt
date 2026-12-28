@@ -47,8 +47,29 @@ class Appearance private constructor(private val bins: FloatArray) {
             val bottom = ((bbox.bottom - insetY) * height).toInt().coerceIn(top + 1, height)
             val cropWidth = right - left
             val cropHeight = bottom - top
-            if (cropWidth < 6 || cropHeight < 6) return null
+            if (cropWidth < 6 || cropHeight < 6) {
+                // Для совсем маленького спортсмена берём всю рамку, а не центр.
+                val fallbackLeft = (bbox.left * width).toInt().coerceIn(0, width - 1)
+                val fallbackTop = (bbox.top * height).toInt().coerceIn(0, height - 1)
+                val fallbackRight = (bbox.right * width).toInt().coerceAtLeast(fallbackLeft + 1).coerceAtMost(width)
+                val fallbackBottom = (bbox.bottom * height).toInt().coerceAtLeast(fallbackTop + 1).coerceAtMost(height)
+                if (fallbackRight - fallbackLeft < 4 || fallbackBottom - fallbackTop < 4) return null
+                return fromBitmapRegion(bitmap, fallbackLeft, fallbackTop, fallbackRight, fallbackBottom)
+            }
 
+            return fromBitmapRegion(bitmap, left, top, right, bottom)
+        }
+
+        private fun fromBitmapRegion(
+            bitmap: Bitmap,
+            left: Int,
+            top: Int,
+            right: Int,
+            bottom: Int,
+        ): Appearance? {
+            val cropWidth = right - left
+            val cropHeight = bottom - top
+            if (cropWidth < 4 || cropHeight < 4) return null
             val pixels = IntArray(cropWidth * cropHeight)
             bitmap.getPixels(pixels, 0, cropWidth, left, top, cropWidth, cropHeight)
             val histogram = FloatArray(BIN_COUNT)

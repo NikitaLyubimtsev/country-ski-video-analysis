@@ -148,7 +148,23 @@ class PoseExtractor(
                         }
                     }
                     if (seedCandidate != null && original.bbox.iou(seedCandidate.bbox) >= 0.05f) {
-                        original.copy(appearance = seedCandidate.appearance)
+                        var appearance = seedCandidate.appearance
+                        if (appearance == null) {
+                            // Гистограмма могла не посчитаться на маленьком bbox —
+                            // пробуем взять кадр выбора и построить её ещё раз.
+                            val seedFrame = decodeFrame(
+                                retriever,
+                                original.tMs * 1000L,
+                                rawWidth,
+                                rawHeight,
+                                effectiveRotation,
+                            )
+                            if (seedFrame != null) {
+                                appearance = Appearance.fromBitmap(seedFrame, seedCandidate.bbox)
+                                seedFrame.recycle()
+                            }
+                        }
+                        original.copy(appearance = appearance)
                     } else {
                         original
                     }
