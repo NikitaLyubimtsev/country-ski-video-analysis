@@ -13,6 +13,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.skicoach.AppContainer
+import com.skicoach.analysis.AthletePicker
 import com.skicoach.analysis.Mp4Rotation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,10 +69,18 @@ class TrimViewModel(
             val tkhdRotation = withContext(Dispatchers.IO) {
                 Mp4Rotation.displayRotation(File(sourcePath))
             }
-            Log.d("Rotation", "metadata=$metadataRotation tkhd=$tkhdRotation file=$sourcePath")
-            // PlayerView уже применяет metadata (например, 90), а правильная
-            // ориентация из tkhd может отличаться на 180. Компенсируем это
-            // только для превью; выходное видео получает tkhd-ориентацию.
+            // Если метаданных поворота нет — считаем видео уже ориентированным.
+            // Pose-детекция на кадре с несколькими лыжниками может ошибочно
+            // выбрать 90/270 и развернуть правильный ролик.
+            val effectiveRotation = when {
+                tkhdRotation != 0 -> tkhdRotation
+                metadataRotation != 0 -> metadataRotation
+                else -> 0
+            }
+            Log.d(
+                "Rotation",
+                "metadata=$metadataRotation tkhd=$tkhdRotation effective=$effectiveRotation file=$sourcePath",
+            )
             val autoPreviewAdjustment = if (
                 metadataRotation != 0 && tkhdRotation != 0 && metadataRotation != tkhdRotation
             ) {
@@ -85,7 +94,7 @@ class TrimViewModel(
                     startMs = 0L,
                     endMs = minOf(duration, MAX_SPAN_MS),
                     rotationAdjustment = autoPreviewAdjustment,
-                    sourceRotation = if (tkhdRotation != 0) tkhdRotation else metadataRotation,
+                    sourceRotation = effectiveRotation,
                 )
             }
         }
@@ -118,6 +127,7 @@ class TrimViewModel(
         _state.update {
             it.copy(
                 rotationAdjustment = (it.rotationAdjustment + 90) % 360,
+                sourceRotation = (it.sourceRotation + 90) % 360,
                 error = null,
             )
         }

@@ -88,14 +88,9 @@ class PoseExtractor(
             // Метаданные поворота после перекодирования/обрезки могут врать
             // (например, пиксели уже повёрнуты, а rotation=0). Проверяем несколько
             // ориентаций на пробных кадрах и выбираем ту, где скелет увереннее и стоит ровно.
-            val effectiveRotation = detectOrientation(
-                retriever = retriever,
-                metadataRotation = rotation,
-                analyzedMs = analyzedMs,
-                rawWidth = rawWidth,
-                rawHeight = rawHeight,
-                landmarker = createdLandmarker,
-            )
+            // Доверяем метаданным/матрице. Pose-детекция на кадре с несколькими
+            // людьми ошибалась и превращала корректный landscape в portrait.
+            val effectiveRotation = rotation
             // Размеры берём с реального повёрнутого кадра: часть устройств
             // возвращает уже повёрнутый Bitmap, и raw-размеры могут не совпадать.
             val probe = decodeFrame(

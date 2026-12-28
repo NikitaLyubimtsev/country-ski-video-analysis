@@ -47,6 +47,8 @@ class AthletePicker(context: Context) : AutoCloseable {
         private set
     var displayHeight: Int = 0
         private set
+    /** Итоговая ориентация с учётом pose-детекции, даже если метаданных нет. */
+    val detectedRotation: Int get() = effectiveRotation
 
     fun open(videoPath: String): Boolean {
         close()
@@ -73,7 +75,7 @@ class AthletePicker(context: Context) : AutoCloseable {
             this.retriever = retriever
             val created = createLandmarker()
             landmarker = created
-            effectiveRotation = detectBestRotation(created)
+            effectiveRotation = rotation
             val probe = decodeFrame(
                 retriever,
                 (duration / 2L) * 1000L,
@@ -142,7 +144,7 @@ class AthletePicker(context: Context) : AutoCloseable {
         var bestScore = -1f
         candidates.forEach { candidate ->
             var score = 0f
-            listOf(0.2f, 0.5f, 0.8f).forEach { fraction ->
+            listOf(0.08f, 0.25f, 0.45f, 0.65f, 0.85f).forEach { fraction ->
                 val bitmap = decodeFrame(
                     retriever,
                     (durationMs * fraction).toLong() * 1000L,

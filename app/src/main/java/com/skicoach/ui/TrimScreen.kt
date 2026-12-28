@@ -248,7 +248,7 @@ fun TrimScreen(
                         )
                         TextButton(onClick = { viewModel.rotateBy90() }) {
                             Text(
-                                "Повернуть превью +90° (сейчас ${(unappliedRotation + state.rotationAdjustment) % 360}°)",
+                                "Повернуть +90° к анализу и превью",
                                 color = Lime,
                             )
                         }

@@ -124,7 +124,7 @@ object GlVideoNormalizer {
             decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
             decoder.configure(format, decoderSurface, null, 0)
             decoder.start()
-            renderer = TextureRenderer(rotation)
+            renderer = TextureRenderer((360 - rotation) % 360)
 
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val bufferInfo = MediaCodec.BufferInfo()
