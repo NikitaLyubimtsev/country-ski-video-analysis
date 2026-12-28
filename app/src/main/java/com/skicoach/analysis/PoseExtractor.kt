@@ -105,6 +105,34 @@ class PoseExtractor(
             val displayHeight = probe?.height ?: if (rotated) rawWidth else rawHeight
             probe?.recycle()
 
+            // Если спортсмен уже выбран вручную, ведём динамическое ROI:
+            // рамка следует за ним по скорости, а не остаётся на месте.
+            val seedRoi = if (seed != null) {
+                trackSeedWithRoi(
+                    retriever = retriever,
+                    landmarker = createdLandmarker,
+                    seed = seed,
+                    rotation = effectiveRotation,
+                    rawWidth = rawWidth,
+                    rawHeight = rawHeight,
+                    frameCount = frameCount,
+                    frameIntervalMs = frameIntervalMs,
+                    analyzedMs = analyzedMs,
+                    onProgress = onProgress,
+                )
+            } else null
+            if (seedRoi != null) {
+                return@withContext PoseExtraction(
+                    frames = seedRoi.frames,
+                    width = displayWidth,
+                    height = displayHeight,
+                    durationMs = durationMs,
+                    fps = safeFps,
+                    analyzedMs = analyzedMs,
+                    tracking = seedRoi.info,
+                )
+            }
+
             val candidateFrames = ArrayList<CandidateFrame>(frameCount)
             for (index in 0 until frameCount) {
                 coroutineContext.ensureActive()
@@ -199,6 +227,200 @@ class PoseExtractor(
             landmarker?.close()
             runCatching { retriever.release() }
         }
+    }
+
+    private data class RoiResult(
+        val frames: List<PoseFrame>,
+        val info: TrackingInfo,
+    )
+
+    /**
+     * Динамический ROI: каждый кадр ищем не по всему кадру, а в окне вокруг
+     * предсказанной позиции выбранного спортсмена. Окно двигается по скорости,
+     * увеличивается при промахе; другие лыжники вне окна отсекаются.
+     */
+    private fun trackSeedWithRoi(
+        retriever: MediaMetadataRetriever,
+        landmarker: PoseLandmarker,
+        seed: AthleteSeed,
+        rotation: Int,
+        rawWidth: Int,
+        rawHeight: Int,
+        frameCount: Int,
+        frameIntervalMs: Long,
+        analyzedMs: Long,
+        onProgress: (Float) -> Unit,
+    ): RoiResult? {
+        val times = LongArray(frameCount) { it * frameIntervalMs }
+        val seedIndex = times.indices.minByOrNull { abs(times[it] - seed.tMs) } ?: return null
+        if (seedIndex !in times.indices) return null
+
+        val seedFrame = decodeFrame(retriever, times[seedIndex] * 1000L, rawWidth, rawHeight, rotation)
+        val seedAppearance = seedFrame?.let { Appearance.fromBitmap(it, seed.bbox) }
+        seedFrame?.recycle()
+
+        val points = HashMap<Int, List<Landmark>>()
+        val boxes = HashMap<Int, BBox>()
+        val appearances = HashMap<Int, Appearance?>()
+
+        var lastBox = seed.bbox
+        var lastIndex = seedIndex
+        var velocityX = 0f
+        var velocityY = 0f
+        var appearance = seedAppearance
+
+        fun process(index: Int) {
+            val dt = (index - lastIndex)
+            val predicted = lastBox.shift(velocityX * dt, velocityY * dt)
+            if (index !in 0 until frameCount) return
+            val bitmap = decodeFrame(retriever, times[index] * 1000L, rawWidth, rawHeight, rotation)
+            if (bitmap == null) {
+                onProgress(index.toFloat() / frameCount)
+                return
+            }
+            val crop = expandedRoi(predicted)
+            val cropBitmap = runCatching {
+                val left = (crop.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 2)
+                val top = (crop.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 2)
+                val right = (crop.right * bitmap.width).toInt().coerceIn(left + 2, bitmap.width)
+                val bottom = (crop.bottom * bitmap.height).toInt().coerceIn(top + 2, bitmap.height)
+                val cut = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
+                val scaled = if (cut.width < 360 && cut.height < 480) {
+                    val factor = minOf(640f / cut.width, 640f / cut.height).coerceAtLeast(1f)
+                    Bitmap.createScaledBitmap(
+                        cut, (cut.width * factor).toInt(), (cut.height * factor).toInt(), true,
+                    ).also { if (it !== cut) cut.recycle() }
+                } else cut
+                scaled
+            }.getOrNull()
+
+            val candidates = if (cropBitmap != null) {
+                val raw = detect(landmarker, cropBitmap)
+                cropBitmap.recycle()
+                raw.map { candidate ->
+                    val mappedLandmarks = candidate.landmarks.map { lm ->
+                        Landmark(
+                            x = (crop.left + lm.x * crop.width).coerceIn(0f, 1f),
+                            y = (crop.top + lm.y * crop.height).coerceIn(0f, 1f),
+                            z = lm.z,
+                            visibility = lm.visibility,
+                        )
+                    }
+                    val mappedBox = BBox(
+                        left = (crop.left + candidate.bbox.left * crop.width).coerceIn(0f, 1f),
+                        top = (crop.top + candidate.bbox.top * crop.height).coerceIn(0f, 1f),
+                        right = (crop.left + candidate.bbox.right * crop.width).coerceIn(0f, 1f),
+                        bottom = (crop.top + candidate.bbox.bottom * crop.height).coerceIn(0f, 1f),
+                    )
+                    candidate.copy(
+                        landmarks = mappedLandmarks,
+                        bbox = mappedBox,
+                        appearance = Appearance.fromBitmap(bitmap, mappedBox),
+                    )
+                }
+            } else emptyList()
+            bitmap.recycle()
+
+            val chosen = candidates
+                .map { candidate ->
+                    val iou = predicted.iou(candidate.bbox)
+                    val distance = predicted.centerDistance(candidate.bbox)
+                    val size = predicted.sizeRatio(candidate.bbox)
+                    val app = appearance?.similarity(candidate.appearance) ?: 0.5f
+                    val score = iou * 2.5f + app * 2.2f + (1f - distance.coerceIn(0f, 1f)) * 1.2f + size * 0.3f
+                    candidate to (score to app)
+                }
+                .filter { (candidate, score) ->
+                    val iou = predicted.iou(candidate.bbox)
+                    val distance = predicted.centerDistance(candidate.bbox)
+                    iou >= 0.03f || distance <= 0.32f || score.second >= 0.62f
+                }
+                .maxByOrNull { it.second.first }
+                ?.first
+
+            if (chosen != null) {
+                val dtSafe = (index - lastIndex).coerceAtLeast(1)
+                val vx = (chosen.bbox.centerX - lastBox.centerX) / dtSafe
+                val vy = (chosen.bbox.centerY - lastBox.centerY) / dtSafe
+                velocityX = velocityX * 0.55f + vx * 0.45f
+                velocityY = velocityY * 0.55f + vy * 0.45f
+                appearance = appearance?.blended(chosen.appearance, 0.25f) ?: chosen.appearance
+                lastBox = chosen.bbox
+                lastIndex = index
+                points[index] = chosen.landmarks
+                boxes[index] = chosen.bbox
+                appearances[index] = chosen.appearance
+            }
+            onProgress((index + 1).toFloat() / frameCount)
+        }
+
+        process(seedIndex)
+        for (index in seedIndex + 1 until frameCount) process(index)
+
+        lastBox = boxes[seedIndex] ?: seed.bbox
+        lastIndex = seedIndex
+        velocityX = 0f
+        velocityY = 0f
+        appearance = appearances[seedIndex] ?: seedAppearance
+        for (index in seedIndex - 1 downTo 0) process(index)
+
+        if (points.isEmpty()) return null
+
+        val coverage = points.size.toFloat() / frameCount.coerceAtLeast(1)
+        val interpolated = interpolateGapsRoi(points, frameCount)
+        val frames = times.mapIndexed { index, tMs ->
+            PoseFrame(tMs, interpolated[index] ?: emptyList())
+        }
+        val message = if (coverage >= 0.5f) {
+            "Спортсмен выбран вручную; ROI-трекинг ведёт его по кадрам (${(coverage * 100).toInt()}% кадров)."
+        } else {
+            "Спортсмен выбран вручную, но ROI-трекинг видит его только ${(coverage * 100).toInt()}% кадров — " +
+                "выберите кадр, где он лучше виден."
+        }
+        return RoiResult(
+            frames = frames,
+            info = TrackingInfo(
+                peopleMax = 1,
+                tracks = 1,
+                coverage = coverage,
+                message = message,
+            ),
+        )
+    }
+
+    private fun expandedRoi(box: BBox): BBox {
+        val width = maxOf(box.width * 2.1f, 0.10f).coerceAtMost(1f)
+        val height = maxOf(box.height * 2.1f, 0.14f).coerceAtMost(1f)
+        val left = (box.centerX - width / 2f).coerceIn(0f, 1f - width)
+        val top = (box.centerY - height / 2f).coerceIn(0f, 1f - height)
+        return BBox(left, top, (left + width).coerceAtMost(1f), (top + height).coerceAtMost(1f))
+    }
+
+    private fun interpolateGapsRoi(points: Map<Int, List<Landmark>>, total: Int): Map<Int, List<Landmark>> {
+        if (points.size < 2) return points
+        val result = HashMap(points)
+        val known = points.keys.sorted()
+        for (i in 0 until known.size - 1) {
+            val from = known[i]
+            val to = known[i + 1]
+            if (to - from !in 2..5) continue
+            val a = points[from] ?: continue
+            val b = points[to] ?: continue
+            if (a.size != b.size) continue
+            for (frame in from + 1 until to) {
+                val t = (frame - from).toFloat() / (to - from)
+                result[frame] = a.mapIndexed { index, landmark ->
+                    val target = b[index]
+                    Landmark(
+                        x = landmark.x + (target.x - landmark.x) * t,
+                        y = landmark.y + (target.y - landmark.y) * t,
+                        z = landmark.z + (target.z - landmark.z) * t,
+                        visibility = minOf(landmark.visibility, target.visibility) * 0.8f,
+                    )
+                }
+            }
+        }
+        return result
     }
 
     private fun detectOrientation(
