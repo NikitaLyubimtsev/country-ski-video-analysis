@@ -269,6 +269,7 @@ data class SessionMeta(
     val source: String,
     val athleteName: String = "",
     val sessionType: SessionType = SessionType.TRAINING,
+    val athleteId: String = "",
 ) {
     companion object {
         fun from(session: Session): SessionMeta = SessionMeta(
@@ -368,3 +369,95 @@ data class ActivityContext(
             athleteName.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
 }
+
+@Serializable
+enum class CompetitionLevel(val label: String) {
+    CITY("Городские"),
+    REGIONAL("Региональные"),
+    INTERREGIONAL("Межрегиональные"),
+    NATIONAL("Всероссийские"),
+    COUNTRY("Чемпионат/первенство страны"),
+}
+
+@Serializable
+enum class SkiStyle(val label: String) {
+    CLASSIC("Классика"),
+    SKATE("Коньковый"),
+}
+
+@Serializable
+enum class StartType(val label: String) {
+    INDIVIDUAL("Раздельный старт"),
+    MASS("Масс-старт"),
+}
+
+@Serializable
+enum class CourseTerrain(val label: String) {
+    FLAT("Прямая"),
+    UPHILL("Подъём"),
+    DOWNHILL("Спуск"),
+    MIXED("Смешанный"),
+}
+
+@Serializable
+data class Venue(
+    val id: String,
+    val name: String,
+)
+
+/** Круг привязан к месту и к конкретной гонке (соревнованию). */
+@Serializable
+data class Course(
+    val id: String,
+    val venueId: String,
+    val competitionId: String,
+    val name: String,
+    val terrain: CourseTerrain = CourseTerrain.MIXED,
+    val notes: String = "",
+)
+
+@Serializable
+data class SkiPair(
+    val id: String,
+    val name: String,
+    val notes: String = "",
+)
+
+@Serializable
+data class Competition(
+    val id: String,
+    val athleteId: String,
+    val name: String,
+    val level: CompetitionLevel = CompetitionLevel.REGIONAL,
+    val venueId: String,
+    val dateText: String = "",
+    val notes: String = "",
+)
+
+@Serializable
+data class RaceResult(
+    val id: String,
+    val competitionId: String,
+    val courseId: String = "",
+    val style: SkiStyle = SkiStyle.CLASSIC,
+    val distanceKm: Float? = null,
+    val startType: StartType = StartType.INDIVIDUAL,
+    val timeText: String = "",
+    val place: Int? = null,
+    val skiPairId: String = "",
+    val weather: String = "",
+    val snowType: String = "",
+    val feelings: String = "",
+    val hrMax: Int? = null,
+    val hrAvg: Int? = null,
+    val notes: String = "",
+)
+
+@Serializable
+data class CompetitionData(
+    val competitions: List<Competition> = emptyList(),
+    val venues: List<Venue> = emptyList(),
+    val courses: List<Course> = emptyList(),
+    val skiPairs: List<SkiPair> = emptyList(),
+    val races: List<RaceResult> = emptyList(),
+)

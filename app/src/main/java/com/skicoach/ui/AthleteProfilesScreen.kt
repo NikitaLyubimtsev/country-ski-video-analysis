@@ -82,7 +82,7 @@ class AthleteProfilesViewModel(private val container: AppContainer) : ViewModel(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AthleteProfilesScreen(onBack: () -> Unit) {
+fun AthleteProfilesScreen(onBack: () -> Unit, onOpenAthlete: (String) -> Unit = {}) {
     val vm = appViewModel { AthleteProfilesViewModel(it) }
     val athletes by vm.athletes.collectAsStateWithLifecycle()
     val activity by vm.activity.collectAsStateWithLifecycle()
@@ -147,6 +147,9 @@ fun AthleteProfilesScreen(onBack: () -> Unit) {
                             }) { Text(if (activity.athleteId == profile.id) "Снят с выбора" else "Выбрать", color = Lime) }
                             TextButton(onClick = { editing = profile; dialog = true }) { Text("Изменить", color = TextMuted) }
                             TextButton(onClick = { vm.delete(profile) }) { Text("Удалить", color = TextMuted) }
+                        }
+                        TextButton(onClick = { onOpenAthlete(profile.id) }) {
+                            Text("История разборов и старты →", color = Lime)
                         }
                     }
                 }

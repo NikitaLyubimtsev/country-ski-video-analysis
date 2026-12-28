@@ -3,6 +3,7 @@ package com.skicoach
 import android.app.Application
 import com.skicoach.analysis.AnalysisPipeline
 import com.skicoach.data.AthleteStore
+import com.skicoach.data.CompetitionStore
 import com.skicoach.data.ContextStore
 import com.skicoach.data.SessionStore
 import com.skicoach.data.SettingsStore
@@ -18,6 +19,7 @@ class AppContainer(application: Application) {
     val sessionStore = SessionStore(application)
     val athleteStore = AthleteStore(application)
     val contextStore = ContextStore(application)
+    val competitionStore = CompetitionStore(application)
     val settingsStore = SettingsStore(application)
     val pipeline = AnalysisPipeline(application, sessionStore)
 }

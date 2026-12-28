@@ -307,7 +307,33 @@ fun SkiCoachNavHost() {
         }
 
         composable("athletes") {
-            AthleteProfilesScreen(onBack = { navController.popBackStack() })
+            AthleteProfilesScreen(
+                onBack = { navController.popBackStack() },
+                onOpenAthlete = { id -> navController.navigate("athlete/$id") },
+            )
+        }
+
+        composable(
+            route = "athlete/{id}",
+            arguments = listOf(navArgument("id") { type = NavType.StringType }),
+        ) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            AthleteDetailScreen(
+                athleteId = id,
+                onBack = { navController.popBackStack() },
+                onOpenSession = { sessionId -> navController.navigate("result/$sessionId") },
+                onOpenCompetitions = { athleteId ->
+                    navController.navigate("athlete/$athleteId/competitions")
+                },
+            )
+        }
+
+        composable(
+            route = "athlete/{id}/competitions",
+            arguments = listOf(navArgument("id") { type = NavType.StringType }),
+        ) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            CompetitionHistoryScreen(athleteId = id, onBack = { navController.popBackStack() })
         }
 
         composable("knowledge") {

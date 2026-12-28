@@ -441,7 +441,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenKnowledge: () -> Unit = {}) {
                         Text("Научная база: исследования и что они меняют →", color = com.skicoach.ui.theme.Lime)
                     }
                     Text(
-                        "Версия 0.11.4 · MVP. Разбор — подсказка для тренировок, " +
+                        "Версия 0.12.0 · MVP. Разбор — подсказка для тренировок, " +
                             "не медицинское заключение.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,
