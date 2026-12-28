@@ -19,3 +19,6 @@ local.properties
 .tools/
 
 /VID*.mp4
+
+.pylib/
+sources/

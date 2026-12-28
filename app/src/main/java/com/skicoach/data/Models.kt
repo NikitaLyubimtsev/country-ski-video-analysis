@@ -309,6 +309,12 @@ data class AthleteProfile(
 }
 
 @Serializable
+enum class Equipment(val label: String) {
+    SKIS("Лыжи"),
+    SKI_ERG("Тренажёр лыжника"),
+}
+
+@Serializable
 enum class SessionType(val label: String) {
     RACE("Гонка"),
     TRAINING("Тренировка"),
@@ -336,6 +342,7 @@ enum class SlopeSteepness(val label: String) {
  */
 @Serializable
 data class ActivityContext(
+    val equipment: Equipment = Equipment.SKIS,
     val sessionType: SessionType = SessionType.TRAINING,
     val terrain: TerrainType = TerrainType.FLAT,
     val slope: SlopeSteepness = SlopeSteepness.SMALL,
@@ -354,9 +361,10 @@ data class ActivityContext(
 
     val shortLabel: String
         get() = listOfNotNull(
+            equipment.label.takeIf { equipment == Equipment.SKI_ERG },
             sessionType.label,
-            terrain.label,
-            slope.label.takeIf { terrain != TerrainType.FLAT },
+            terrain.label.takeIf { equipment == Equipment.SKIS },
+            slope.label.takeIf { equipment == Equipment.SKIS && terrain != TerrainType.FLAT },
             athleteName.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
 }

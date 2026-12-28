@@ -13,8 +13,8 @@ android {
         applicationId = "com.skicoach"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.10.0"
+        versionCode = 18
+        versionName = "0.11.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

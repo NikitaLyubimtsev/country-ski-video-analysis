@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skicoach.SkiCoachApp
 import com.skicoach.data.CameraView
+import com.skicoach.data.Equipment
 import com.skicoach.data.SessionType
 import com.skicoach.data.SlopeSteepness
 import com.skicoach.data.TerrainType
@@ -229,6 +230,21 @@ fun HomeScreen(
                     }
                     TextButton(onClick = onOpenAthletes) { Text("Профили спортсменов →", color = Lime) }
 
+                    Text("Что анализируем", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Equipment.entries.forEach { equipment ->
+                            FilterChip(
+                                selected = activity.equipment == equipment,
+                                onClick = { viewModel.setEquipment(equipment) },
+                                label = { Text(equipment.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Lime.copy(alpha = 0.18f),
+                                    selectedLabelColor = Lime,
+                                    containerColor = CardBg,
+                                ),
+                            )
+                        }
+                    }
                     Text("Тип занятия", style = MaterialTheme.typography.titleSmall)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),

@@ -93,6 +93,17 @@ object KnowledgeBase {
             application = "Анализ не сводится к одному числу: контекст рельефа и дистанции обязателен.",
         ),
         KnowledgeCard(
+            id = "skierg_cadence",
+            tag = "Тренажёр · SkiErg",
+            title = "Каденс и техника на ski-ergometer",
+            authors = "",
+            year = 2015,
+            journal = "Journal of Human Sport and Exercise",
+            url = "https://rua.ua.es/dspace/bitstream/10045/57520/1/jhse_Vol_10_N_3_827-834.pdf",
+            finding = "На ski-ergometer каденс ниже, чем в double poling по снегу; для теста рекомендуется минимум ~40 гребков/мин и предварительное освоение техники.",
+            application = "В режиме «Тренажёр лыжника» оценка темпа и амплитуды идёт относительно 40+ цикл/мин, без оценки скольжения.",
+        ),
+        KnowledgeCard(
             id = "dp_inclines_kinematics",
             tag = "Техника · уклоны",
             title = "Энергетика и кинематика double poling на разных уклонах",

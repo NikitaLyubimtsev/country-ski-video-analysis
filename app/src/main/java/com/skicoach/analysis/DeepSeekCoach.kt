@@ -11,6 +11,7 @@ import com.skicoach.data.AiUsage
 import com.skicoach.data.BiomechProfile
 import com.skicoach.data.ActivityContext
 import com.skicoach.data.CameraView
+import com.skicoach.data.Equipment
 import com.skicoach.data.ChatSettings
 import com.skicoach.data.Finding
 import com.skicoach.data.Metric
@@ -274,6 +275,9 @@ class DeepSeekCoach(
             if (activity.athleteName.isNotBlank()) appendLine("Спортсмен: ${activity.athleteName}.")
             appendLine("Тип занятия: ${activity.sessionType.label}. Рельеф: ${activity.terrain.label}, крутизна: ${activity.slope.label.lowercase()}.")
             appendLine("Учитывай контекст: на подъёме высокая частота — норма, на спуске низкая — норма; отработка упражнения — не соревновательная оценка.")
+            if (activity.equipment == Equipment.SKI_ERG) {
+                appendLine("Это тренажёр лыжника (SkiErg): нет скольжения и отталкивания лыжами; не оценивай углы коленей как ошибку, фокус — жим руками, подсед/наклон корпуса, амплитуда, ритм и симметрия.")
+            }
             if (view != CameraView.SIDE) {
                 appendLine("Важно: при ракурсе ${view.label.lowercase()} не оценивай наклон корпуса вперёд; " +
                     "основной акцент — симметрия, ось корпуса и работа рук.")

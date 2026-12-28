@@ -4,6 +4,7 @@ import android.content.Context
 import com.skicoach.data.ActivityContext
 import com.skicoach.data.CameraView
 import com.skicoach.data.ChatSettings
+import com.skicoach.data.Equipment
 import com.skicoach.data.Session
 import com.skicoach.data.SessionStore
 import com.skicoach.data.Technique
@@ -44,6 +45,8 @@ class AnalysisPipeline(
         onProgress: (Progress) -> Unit,
     ): Session {
         onProgress(Progress(Stage.PREPARING, 0.02f))
+        val skiErg = activity.equipment == Equipment.SKI_ERG
+        val effectiveTechnique = if (skiErg) Technique.CLASSIC_DOUBLE_POLE else technique
 
         val extraction = PoseExtractor(context, settings.useGpu).extract(
             videoPath = videoPath,
@@ -58,34 +61,43 @@ class AnalysisPipeline(
             frames = extraction.frames,
             width = extraction.width,
             height = extraction.height,
-            technique = technique,
+            technique = effectiveTechnique,
         )
         val computed = MetricsCalculator().compute(
             frames = extraction.frames,
             width = extraction.width,
             height = extraction.height,
-            technique = technique,
+            technique = effectiveTechnique,
             phases = phases,
         )
 
         onProgress(Progress(Stage.COACH, 0.84f))
-        val localResult = LocalCoach().analyze(technique, computed, view, activity)
+        val localResult = LocalCoach().analyze(effectiveTechnique, computed, view, activity)
         val biomech = BiomechanicsEngine().fromFrames(
             frames = extraction.frames,
             width = extraction.width,
             height = extraction.height,
-            technique = technique,
+            technique = effectiveTechnique,
             phases = phases,
             computed = computed,
             durationMs = extraction.durationMs,
             view = view,
         )
 
-        var findings = localResult.findings
-        var summary = localResult.summary
+        var findings = if (skiErg) {
+            SkiTrainerCoach.filterFindings(localResult.findings) +
+                SkiTrainerCoach.findings(computed, activity)
+        } else {
+            localResult.findings
+        }
+        var summary = if (skiErg) "Тренажёр лыжника (SkiErg). " + localResult.summary else localResult.summary
         var score = localResult.score
+        val metricsForAi = if (skiErg) {
+            localResult.metrics.filterNot { it.key.startsWith("knee_") || it.key == "push_ms" }
+        } else localResult.metrics
         var source = "local"
         var note = ContextCoach.note(activity, view)
+        if (skiErg) note = SkiTrainerCoach.note()
         if (note.isNotBlank()) note += " "
         if (extraction.tracking.coverage < 0.35f) {
             note = "Спортсмен виден примерно на ${(extraction.tracking.coverage * 100).toInt()}% кадров — " +
@@ -103,7 +115,7 @@ class AnalysisPipeline(
                     technique = technique,
                     view = view,
                     computed = computed,
-                    metrics = localResult.metrics,
+                    metrics = metricsForAi,
                     biomech = biomech,
                     durationMs = extraction.durationMs,
                     videoPath = videoPath,
@@ -126,14 +138,14 @@ class AnalysisPipeline(
         val session = Session(
             id = UUID.randomUUID().toString(),
             createdAt = System.currentTimeMillis(),
-            technique = technique,
+            technique = effectiveTechnique,
             view = view,
             durationMs = extraction.durationMs,
             videoPath = videoPath,
             videoWidth = extraction.width,
             videoHeight = extraction.height,
             pose = extraction.frames,
-            metrics = localResult.metrics,
+            metrics = metricsForAi,
             findings = findings,
             summary = summary,
             score = score,

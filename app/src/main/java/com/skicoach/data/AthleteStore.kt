@@ -64,6 +64,7 @@ class ContextStore(context: Context) {
     private val _context = MutableStateFlow(load())
     val context: StateFlow<ActivityContext> = _context.asStateFlow()
 
+    fun setEquipment(value: com.skicoach.data.Equipment) = update { it.copy(equipment = value) }
     fun setSessionType(value: SessionType) = update { it.copy(sessionType = value) }
     fun setTerrain(value: TerrainType) = update { it.copy(terrain = value) }
     fun setSlope(value: SlopeSteepness) = update { it.copy(slope = value) }
@@ -83,6 +84,7 @@ class ContextStore(context: Context) {
         val next = transform(_context.value)
         _context.value = next
         prefs.edit()
+            .putString("equipment", next.equipment.name)
             .putString("sessionType", next.sessionType.name)
             .putString("terrain", next.terrain.name)
             .putString("slope", next.slope.name)
@@ -99,6 +101,7 @@ class ContextStore(context: Context) {
         val height = prefs.getInt("heightCm", 0).takeIf { it > 0 }
         val weight = prefs.getFloat("weightKg", 0f).takeIf { it > 0f }
         return ActivityContext(
+            equipment = enumValue(prefs.getString("equipment", null), com.skicoach.data.Equipment.entries.toTypedArray(), com.skicoach.data.Equipment.SKIS),
             sessionType = enumValue(prefs.getString("sessionType", null), SessionType.entries.toTypedArray(), SessionType.TRAINING),
             terrain = enumValue(prefs.getString("terrain", null), TerrainType.entries.toTypedArray(), TerrainType.FLAT),
             slope = enumValue(prefs.getString("slope", null), SlopeSteepness.entries.toTypedArray(), SlopeSteepness.SMALL),

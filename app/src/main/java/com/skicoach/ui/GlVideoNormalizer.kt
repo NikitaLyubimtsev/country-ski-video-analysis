@@ -124,7 +124,7 @@ object GlVideoNormalizer {
             decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
             decoder.configure(format, decoderSurface, null, 0)
             decoder.start()
-            renderer = TextureRenderer(0)
+            renderer = TextureRenderer(rotation)
 
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val bufferInfo = MediaCodec.BufferInfo()
@@ -287,19 +287,16 @@ object GlVideoNormalizer {
         private val program: Int
         private val positionHandle: Int
         private val texCoordHandle: Int
-        private val texMatrixHandle: Int
         private val samplerHandle: Int
         private val rotationHandle: Int
         private val quad: FloatBuffer
         private val texCoords: FloatBuffer
-        private val matrix = FloatArray(16)
         private val rotationMatrix = FloatArray(4)
 
         init {
             program = createProgram(VERTEX_SHADER, FRAGMENT_SHADER)
             positionHandle = GLES20.glGetAttribLocation(program, "aPosition")
             texCoordHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
-            texMatrixHandle = GLES20.glGetUniformLocation(program, "uTexMatrix")
             samplerHandle = GLES20.glGetUniformLocation(program, "uTexture")
             rotationHandle = GLES20.glGetUniformLocation(program, "uRotation")
             quad = floatBuffer(
@@ -328,12 +325,10 @@ object GlVideoNormalizer {
         }
 
         fun draw(textureId: Int, surfaceTexture: SurfaceTexture, ptsNs: Long) {
-            surfaceTexture.getTransformMatrix(matrix)
             GLES20.glUseProgram(program)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
             GLES20.glUniform1i(samplerHandle, 0)
-            GLES20.glUniformMatrix4fv(texMatrixHandle, 1, false, matrix, 0)
             GLES20.glUniformMatrix2fv(rotationHandle, 1, false, rotationMatrix, 0)
 
             quad.position(0)
@@ -451,13 +446,13 @@ object GlVideoNormalizer {
     private const val VERTEX_SHADER = """
         attribute vec4 aPosition;
         attribute vec4 aTexCoord;
-        uniform mat4 uTexMatrix;
         uniform mat2 uRotation;
         varying vec2 vTexCoord;
         void main() {
             vec2 uv = aTexCoord.xy - 0.5;
             uv = uRotation * uv + 0.5;
-            vTexCoord = (uTexMatrix * vec4(uv, 0.0, 1.0)).xy;
+            // SurfaceTexture-координаты снизу вверх, а кадр — сверху вниз.
+            vTexCoord = vec2(uv.x, 1.0 - uv.y);
             gl_Position = aPosition;
         }
     """

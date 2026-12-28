@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.skicoach.AppContainer
 import com.skicoach.analysis.DemoSession
 import com.skicoach.data.ActivityContext
+import com.skicoach.data.Equipment
 import com.skicoach.data.AthleteProfile
 import com.skicoach.data.SessionMeta
 import com.skicoach.data.SessionType
@@ -25,6 +26,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     val activity: StateFlow<ActivityContext> = container.contextStore.context
     val athletes: StateFlow<List<AthleteProfile>> = container.athleteStore.athletes
 
+    fun setEquipment(value: Equipment) = container.contextStore.setEquipment(value)
     fun setSessionType(value: SessionType) = container.contextStore.setSessionType(value)
     fun setTerrain(value: TerrainType) = container.contextStore.setTerrain(value)
     fun setSlope(value: SlopeSteepness) = container.contextStore.setSlope(value)
