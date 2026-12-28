@@ -337,6 +337,17 @@ class PoseExtractor(
                 }
                 .maxByOrNull { it.second.first }
                 ?.first
+                ?.takeIf { candidate ->
+                    if (index == seedIndex) return@takeIf true
+                    // Если человек уходит за край кадра, MediaPipe может вернуть
+                    // обрезанный «огрызок»: рамка резко уменьшается. Не считаем
+                    // его той же позой и не рисуем скелет-обрубок.
+                    val heightRatio = candidate.bbox.height /
+                        lastBox.height.coerceAtLeast(0.05f)
+                    val widthRatio = candidate.bbox.width /
+                        lastBox.width.coerceAtLeast(0.03f)
+                    heightRatio in 0.6f..1.75f && widthRatio in 0.5f..2.0f
+                }
 
             if (chosen != null) {
                 val dtSafe = (index - lastIndex).coerceAtLeast(1)
